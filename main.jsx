@@ -32,6 +32,10 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState(null);
   const [showStudentForm, setShowStudentForm] = useState(false);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [editForm, setEditForm] = useState({
+    student_code: '', full_name: '', grade: ''
+  });
   const [studentForm, setStudentForm] = useState({
     student_code: '',
     full_name: '',
@@ -243,6 +247,119 @@ function App() {
     await loadStudents();
   }
 
+  function startEditStudent(student) {
+    setEditingStudent(student);
+    setEditForm({
+      student_code: student.student_code || '',
+      full_name: student.full_name || '',
+      grade: student.grade || ''
+    });
+    setError('');
+    setNotice('');
+  }
+
+  async function saveStudentEdit(e) {
+    e.preventDefault();
+
+    if (profile?.role !== 'admin' || !editingStudent) {
+      return setError('التعديل متاح للمدير فقط.');
+    }
+
+    if (!editForm.student_code.trim() || !editForm.full_name.trim()) {
+      return setError('كود الطالب والاسم مطلوبان.');
+    }
+
+    setBusy(true);
+    setError('');
+    setNotice('');
+
+    const { error: e2 } = await supabase
+      .from('students')
+      .update({
+        student_code: editForm.student_code.trim(),
+        full_name: editForm.full_name.trim(),
+        grade: editForm.grade.trim() || null
+      })
+      .eq('id', editingStudent.id);
+
+    setBusy(false);
+
+    if (e2) {
+      return setError('تعذر تعديل الطالب: ' + e2.message);
+    }
+
+    setEditingStudent(null);
+    setNotice('تم تعديل بيانات الطالب بنجاح.');
+    await loadStudents();
+  }
+
+  async function toggleStudentActive(student) {
+    if (profile?.role !== 'admin') {
+      return setError('تغيير حالة الطالب متاح للمدير فقط.');
+    }
+
+    const next = !student.active;
+
+    if (!window.confirm(
+      next
+        ? `هل تريد إعادة تفعيل الطالب ${student.full_name}؟`
+        : `هل تريد إيقاف الطالب ${student.full_name}؟ ستظل سجلاته محفوظة.`
+    )) return;
+
+    setBusy(true);
+    setError('');
+    setNotice('');
+
+    const { error: e2 } = await supabase
+      .from('students')
+      .update({ active: next })
+      .eq('id', student.id);
+
+    setBusy(false);
+
+    if (e2) {
+      return setError('تعذر تغيير حالة الطالب: ' + e2.message);
+    }
+
+    setNotice(
+      next
+        ? 'تمت إعادة تفعيل الطالب.'
+        : 'تم إيقاف الطالب مع الاحتفاظ بسجلاته.'
+    );
+
+    await loadStudents();
+  }
+
+  async function deleteStudent(student) {
+    if (profile?.role !== 'admin') {
+      return setError('الحذف متاح للمدير فقط.');
+    }
+
+    if (!window.confirm(
+      `حذف نهائي للطالب ${student.full_name}؟ سيتم حذف سجلات الدخول والحضور المرتبطة به. لا يمكن التراجع.`
+    )) return;
+
+    if (!window.confirm('تأكيد أخير: هل أنت متأكد من الحذف النهائي؟')) return;
+
+    setBusy(true);
+    setError('');
+    setNotice('');
+
+    const { error: e2 } = await supabase.rpc(
+      'delete_student_permanently',
+      { p_student_id: student.id }
+    );
+
+    setBusy(false);
+
+    if (e2) {
+      return setError('لم يتم الحذف: ' + e2.message);
+    }
+
+    setNotice('تم حذف الطالب نهائيًا.');
+    await loadStudents();
+  }
+
   async function loadTeachers() {
     setBusy(true);
     setError('');
@@ -289,7 +406,9 @@ function App() {
 
     setBusy(false);
 
-    if (e) return setError('تعذر إصدار QR: ' + e.message);
+    if (e) {
+      return setError('تعذر إصدار QR: ' + e.message);
+    }
 
     setQrData(data);
     setSelected(student);
@@ -651,6 +770,62 @@ function App() {
                 </div>
               )}
 
+              {editingStudent && (
+                <div className="panel" style={{ marginBottom: 18 }}>
+                  <h2>تعديل بيانات الطالب</h2>
+
+                  <form onSubmit={saveStudentEdit} style={{ display: 'grid', gap: 12 }}>
+                    <label>
+                      كود الطالب
+                      <input
+                        required
+                        value={editForm.student_code}
+                        onChange={e => setEditForm(v => ({
+                          ...v,
+                          student_code: e.target.value
+                        }))}
+                      />
+                    </label>
+
+                    <label>
+                      اسم الطالب
+                      <input
+                        required
+                        value={editForm.full_name}
+                        onChange={e => setEditForm(v => ({
+                          ...v,
+                          full_name: e.target.value
+                        }))}
+                      />
+                    </label>
+
+                    <label>
+                      الصف الدراسي
+                      <input
+                        value={editForm.grade}
+                        onChange={e => setEditForm(v => ({
+                          ...v,
+                          grade: e.target.value
+                        }))}
+                      />
+                    </label>
+
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button className="primary" disabled={busy}>
+                        حفظ التعديلات
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setEditingStudent(null)}
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
               <div className="toolbar">
                 <div className="search">
                   <Search size={18} />
@@ -672,8 +847,10 @@ function App() {
                       <th>الصف</th>
                       <th>الحالة</th>
                       <th>QR</th>
+                      {profile?.role === 'admin' && <th>الإجراءات</th>}
                     </tr>
                   </thead>
+
                   <tbody>
                     {students
                       .filter(s =>
@@ -699,12 +876,42 @@ function App() {
                               إصدار QR
                             </button>
                           </td>
+
+                          {profile?.role === 'admin' && (
+                            <td>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                <button
+                                  className="text-btn"
+                                  disabled={busy}
+                                  onClick={() => startEditStudent(s)}
+                                >
+                                  تعديل
+                                </button>
+
+                                <button
+                                  className="text-btn"
+                                  disabled={busy}
+                                  onClick={() => toggleStudentActive(s)}
+                                >
+                                  {s.active ? 'إيقاف' : 'تفعيل'}
+                                </button>
+
+                                <button
+                                  className="text-btn"
+                                  disabled={busy}
+                                  onClick={() => deleteStudent(s)}
+                                >
+                                  حذف نهائي
+                                </button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       ))}
 
                     {!students.length && (
                       <tr>
-                        <td colSpan="5" className="empty">
+                        <td colSpan={profile?.role === 'admin' ? 6 : 5} className="empty">
                           لا توجد بيانات أو لا توجد صلاحية قراءة الطلاب.
                         </td>
                       </tr>
@@ -934,6 +1141,7 @@ function Scanner({ onScan }) {
 
       <div className="scanner-card">
         <div id="qr-reader" />
+
         <button className="primary" onClick={running ? stop : start}>
           {running ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
         </button>
