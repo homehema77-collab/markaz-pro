@@ -91,11 +91,11 @@ function App() {
     if (!supabase) return setError('إعدادات Supabase غير متاحة.');
     if (!email.trim()) return setError('اكتب البريد الإلكتروني أولاً.');
     setBusy(true);
-    const { error: e } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
       redirectTo: window.location.origin + '/'
     });
     setBusy(false);
-    if (e) setError(e.message);
+    if (resetError) setError(resetError.message);
     else setNotice('تم إرسال رابط الاستعادة. افتحه لإدخال كلمة المرور الجديدة.');
   }
 
@@ -105,9 +105,9 @@ function App() {
     if (newPassword.length < 8) return setError('كلمة المرور يجب ألا تقل عن 8 أحرف.');
     if (newPassword !== confirmPassword) return setError('تأكيد كلمة المرور غير مطابق.');
     setBusy(true);
-    const { error: e } = await supabase.auth.updateUser({ password: newPassword });
+    const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
     setBusy(false);
-    if (e) setError(e.message);
+    if (updateError) setError(updateError.message);
     else {
       setNotice('تم تغيير كلمة المرور بنجاح. يمكنك تسجيل الدخول.');
       setNewPassword(''); setConfirmPassword('');
