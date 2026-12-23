@@ -53,6 +53,7 @@ function App() {
   const [paymentAllocations, setPaymentAllocations] = useState([]);
   const [allocationForm, setAllocationForm] = useState({ payment_id: '', charge_id: '', amount: '' });
   const [visits, setVisits] = useState([]);
+  const [reportAttendance, setReportAttendance] = useState([]);
   const [staff, setStaff] = useState([]);
   const [query, setQuery] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -85,7 +86,8 @@ function App() {
     ['scan', 'مسح QR', ScanLine],
     ['visits', 'سجل الزيارات', History],
     ['staff', 'موظفات الاستقبال', UserPlus],
-    ['finance', 'الحسابات', Wallet]
+    ['finance', 'الحسابات', Wallet],
+    ['reports', 'التقارير والتصدير', FileSpreadsheet]
   ];
 
   useEffect(() => {
@@ -162,6 +164,7 @@ function App() {
     if (page === 'schedules') await Promise.all([loadSchedules(), loadGroups(false)]);
     if (page === 'classes') await Promise.all([loadClassSessions(), loadSchedules(false), loadEnrollments(false)]);
     if (page === 'finance') await Promise.all([loadFinance(), loadStudents(false)]);
+    if (page === 'reports') await Promise.all([loadStudents(false), loadVisits(false), loadFinance(), loadReportAttendance()]);
     if (page === 'visits') await loadVisits();
     if (page === 'staff') await loadStaff();
   }
@@ -329,6 +332,50 @@ function App() {
     if (allocations.error) setError('تعذر تحميل توزيع المدفوعات: ' + allocations.error.message);
     else setPaymentAllocations(allocations.data || []);
     setBusy(false);
+  }
+
+  async function loadReportAttendance() {
+    const { data, error: e } = await supabase.from('class_attendance')
+      .select('id,session_id,student_id,status,recorded_at,students(full_name,student_code),class_sessions(session_date,schedules(teaching_groups(group_name)))')
+      .order('recorded_at', { ascending: false }).limit(5000);
+    if (e) setError('تعذر تحميل تقرير الحضور: ' + e.message);
+    else setReportAttendance(data || []);
+  }
+
+  function exportReports() {
+    const wb = XLSX.utils.book_new();
+    const attendanceRows = reportAttendance.map(r => ({
+      'اسم الطالب': r.students?.full_name || '',
+      'كود الطالب': r.students?.student_code || '',
+      'المجموعة': r.class_sessions?.schedules?.teaching_groups?.group_name || '',
+      'تاريخ الحصة': r.class_sessions?.session_date || '',
+      'الحالة': r.status === 'present' ? 'حاضر' : r.status === 'absent' ? 'غائب' : r.status,
+      'وقت التسجيل': r.recorded_at || ''
+    }));
+    const visitRows = visits.map(v => ({
+      'اسم الطالب': v.students?.full_name || '',
+      'كود الطالب': v.students?.student_code || '',
+      'وقت الدخول': v.entry_at || '',
+      'موظف الدخول': v.entry_staff_name || '',
+      'وقت الخروج': v.exit_at || '',
+      'موظف الخروج': v.exit_staff_name || '',
+      'الحالة': v.exit_at ? 'غادر' : 'داخل السنتر'
+    }));
+    const chargeRows = charges.map(ch => {
+      const paid = paymentAllocations.filter(a => a.charge_id === ch.id).reduce((s,a) => s + Number(a.amount),0);
+      return {'الطالب': ch.students?.full_name || '', 'نوع المستحق': ch.charge_type || '', 'القيمة': Number(ch.amount), 'المسدد': paid, 'المتبقي': Math.max(0,Number(ch.amount)-paid), 'تاريخ الاستحقاق': ch.due_date || '', 'الحالة': ch.status || ''};
+    });
+    const paymentRows = payments.map(p => {
+      const allocated = paymentAllocations.filter(a => a.payment_id === p.id).reduce((s,a) => s + Number(a.amount),0);
+      return {'الطالب': p.students?.full_name || '', 'قيمة الدفعة': Number(p.amount), 'الموزع': allocated, 'غير الموزع': Math.max(0,Number(p.amount)-allocated), 'التاريخ': p.paid_at || '', 'ملاحظات': p.notes || ''};
+    });
+    const studentRows = students.map(s => ({'الكود':s.student_code,'الاسم':s.full_name,'المرحلة':s.stage || '', 'الصف':s.grade || '', 'الهاتف':s.phone || '', 'الحالة':s.active ? 'نشط' : 'متوقف'}));
+    const sheets = [
+      ['الطلاب',studentRows],['الزيارات',visitRows],['الحضور',attendanceRows],
+      ['المستحقات',chargeRows],['المدفوعات',paymentRows]
+    ];
+    sheets.forEach(([name,rows]) => XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),name));
+    XLSX.writeFile(wb,`تقارير-سنتر-الرواد-${new Date().toISOString().slice(0,10)}.xlsx`);
   }
 
   async function loadVisits(show = true) {
@@ -1164,6 +1211,26 @@ function App() {
             </>)} />
         </>}
 
+        {page === 'reports' && admin && <>
+          <Head title="التقارير والتصدير" sub="تقارير الطلاب والزيارات والحضور والحسابات" refresh={() => loadPageData()} />
+          <div className="stats">
+            <Stat icon={Users} title="الطلاب" value={students.length} hint="بيانات الطلاب المحملة" />
+            <Stat icon={History} title="الزيارات" value={visits.length} hint="حتى آخر 500 زيارة" />
+            <Stat icon={CalendarDays} title="سجلات الحضور" value={reportAttendance.length} hint="حتى آخر 5000 سجل" />
+            <Stat icon={Wallet} title="المتبقي المالي" value={charges.reduce((sum,ch) => sum + Math.max(0,Number(ch.amount)-paymentAllocations.filter(a=>a.charge_id===ch.id).reduce((s,a)=>s+Number(a.amount),0)),0).toFixed(2)+' ج'} hint="حسب توزيع الدفعات" />
+          </div>
+          <div className="panel">
+            <h2>تصدير التقارير إلى Excel</h2>
+            <p className="muted">ملف واحد يحتوي على أوراق منفصلة للطلاب والزيارات والحضور والمستحقات والمدفوعات.</p>
+            <button className="primary" onClick={exportReports}><Download size={16} /> تنزيل ملف التقارير</button>
+          </div>
+          <h2>ملخص المستحقات</h2>
+          <DataTable headers={['الطالب','المستحق','المسدد','المتبقي','تاريخ الاستحقاق']}
+            rows={charges.map(ch => {
+              const paid=paymentAllocations.filter(a=>a.charge_id===ch.id).reduce((s,a)=>s+Number(a.amount),0);
+              return <><td>{ch.students?.full_name || '—'}</td><td>{Number(ch.amount).toFixed(2)} ج</td><td>{paid.toFixed(2)} ج</td><td>{Math.max(0,Number(ch.amount)-paid).toFixed(2)} ج</td><td>{ch.due_date || '—'}</td></>;
+            })} />
+        </>}
         {page === 'finance' && admin && <>
           <Head title="الحسابات والمدفوعات" sub="تسجيل المقبوضات ومراجعة السجلات" refresh={loadFinance} />
           <div className="panel">
