@@ -742,6 +742,78 @@ function App() {
     return data;
   }
 
+  async function generateMonthlyCharges() {
+    if (!admin) return;
+    const count = Math.max(1, Math.min(24, Number(billingCount) || 1));
+    const [year, month] = billingMonth.split('-').map(Number);
+    if (!year || !month) return setError('اختر شهر بداية صحيح.');
+    const eligible = students.filter(st => st.active && Number(st.monthly_fee) > 0);
+    if (!eligible.length) return setError('سجّل قيمة الاشتراك الشهري للطلاب أولاً من بيانات الطالب.');
+    setBusy(true);
+    const rows = [];
+    for (const st of eligible) for (let i = 0; i < count; i++) {
+      const billing = new Date(Date.UTC(year, month - 1 + i, 1)).toISOString().slice(0,10);
+      if (!charges.some(ch => ch.student_id === st.id && ch.billing_month === billing)) rows.push({ student_id: st.id, charge_type: 'اشتراك شهري', amount: Number(st.monthly_fee), due_date: billing, status: 'unpaid', billing_month: billing });
+    }
+    if (!rows.length) { setBusy(false); return setNotice('الاشتراكات المحددة مسجلة بالفعل.'); }
+    const { error: e } = await supabase.from('student_charges').insert(rows);
+    setBusy(false);
+    if (e) return setError('تعذر إنشاء الاشتراكات الشهرية: ' + e.message);
+    setNotice('تم إنشاء ' + rows.length + ' مستحق شهري.'); await loadFinance();
+  }
+
+  async function editCharge(ch) {
+    const raw = window.prompt('قيمة المستحق الجديدة بالجنيه:', String(ch.amount));
+    if (raw === null) return;
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount <= 0) return setError('اكتب مبلغاً صحيحاً.');
+    const due = window.prompt('تاريخ الاستحقاق YYYY-MM-DD:', ch.due_date || '');
+    if (due === null) return;
+    const paid = paymentAllocations.filter(a => a.charge_id === ch.id).reduce((sum,a) => sum + Number(a.amount),0);
+    if (amount + 0.0001 < paid) return setError('المبلغ لا يمكن أن يقل عن المسدد.');
+    setBusy(true);
+    const { error: e } = await supabase.from('student_charges').update({ amount, due_date: due }).eq('id', ch.id);
+    setBusy(false);
+    if (e) return setError(e.message);
+    setNotice('تم تعديل المستحق.'); await loadFinance();
+  }
+
+  async function deleteCharge(ch) {
+    if (!window.confirm('حذف المستحق؟ سيتم فك توزيعاته مع الاحتفاظ بالدفعات النقدية.')) return;
+    setBusy(true);
+    const { error: ae } = await supabase.from('payment_allocations').delete().eq('charge_id', ch.id);
+    if (ae) { setBusy(false); return setError(ae.message); }
+    const { error: e } = await supabase.from('student_charges').delete().eq('id', ch.id);
+    setBusy(false);
+    if (e) return setError(e.message);
+    setNotice('تم حذف المستحق.'); await loadFinance();
+  }
+
+  async function editPayment(p) {
+    const raw = window.prompt('قيمة الدفعة الجديدة:', String(p.amount));
+    if (raw === null) return;
+    const amount = Number(raw);
+    const allocated = paymentAllocations.filter(a => a.payment_id === p.id).reduce((sum,a) => sum + Number(a.amount),0);
+    if (!Number.isFinite(amount) || amount <= 0 || amount + 0.0001 < allocated) return setError('المبلغ لا يمكن أن يقل عن الموزع (' + allocated + ' ج).');
+    const notes = window.prompt('ملاحظات الدفعة:', p.notes || '');
+    if (notes === null) return;
+    setBusy(true);
+    const { error: e } = await supabase.from('student_payments').update({ amount, notes: notes || null }).eq('id', p.id);
+    setBusy(false);
+    if (e) return setError(e.message);
+    setNotice('تم تعديل الدفعة.'); await loadFinance();
+  }
+
+  async function deletePayment(p) {
+    if (!window.confirm('حذف الدفعة وإلغاء توزيعاتها على المستحقات؟')) return;
+    setBusy(true);
+    const { error: ae } = await supabase.from('payment_allocations').delete().eq('payment_id', p.id);
+    if (ae) { setBusy(false); return setError(ae.message); }
+    const { error: e } = await supabase.from('student_payments').delete().eq('id', p.id);
+    setBusy(false);
+    if (e) return setError(e.message);
+    setNotice('تم حذف الدفعة.'); await loadFinance();
+  }
   async function addCharge(e) {
     e.preventDefault();
     if (!admin) return;
