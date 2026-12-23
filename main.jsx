@@ -4,10 +4,12 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import { Html5Qrcode } from 'html5-qrcode';
 import QRCode from 'qrcode';
+import * as XLSX from 'xlsx';
 import {
   Users, GraduationCap, BookOpen, ScanLine, LogOut, LayoutDashboard,
   Search, RefreshCw, ShieldCheck, Menu, X, Bell, UserRound, CalendarDays,
-  Wallet, Copy
+  Wallet, Copy, UserPlus, Upload, Download, History, UserCheck,
+  UserX, QrCode, FileSpreadsheet, Eye, EyeOff
 } from 'lucide-react';
 import './style.css';
 
@@ -16,18 +18,21 @@ const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = url && anon ? createClient(url, anon) : null;
 
 const emptyStudent = {
-  student_code: '', full_name: '', grade: '',
+  student_code: '', full_name: '', stage: '', grade: '', phone: '',
   guardian_name: '', guardian_whatsapp: ''
 };
-const emptyTeacher = { full_name: '', subject: '', phone: '' };
-const emptyGroup = { group_name: '', grade: '', room: '', teacher_id: '' };
+const emptyTeacher = { full_name: '', subject: '', phone: '', active: true };
+const emptyGroup = { group_name: '', grade: '', room: '', teacher_id: '', active: true };
 const emptySchedule = {
   group_id: '', day_of_week: '1', starts_at: '16:00', ends_at: '17:00'
 };
 
+const days = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
 function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [profileReady, setProfileReady] = useState(false);
   const [page, setPage] = useState('home');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,6 +47,8 @@ function App() {
   const [schedules, setSchedules] = useState([]);
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [visits, setVisits] = useState([]);
+  const [staff, setStaff] = useState([]);
   const [query, setQuery] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [form, setForm] = useState(null);
@@ -52,18 +59,37 @@ function App() {
   const [paymentForm, setPaymentForm] = useState({
     student_id: '', amount: '', notes: ''
   });
+  const [staffForm, setStaffForm] = useState({
+    full_name: '', email: '', password: ''
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [importPreview, setImportPreview] = useState([]);
+  const [importErrors, setImportErrors] = useState([]);
+  const [scanResult, setScanResult] = useState(null);
 
   const admin = profile?.role === 'admin';
+  const reception = profile?.role === 'reception';
+
+  const nav = [
+    ['home', 'لوحة التحكم', LayoutDashboard],
+    ['students', 'الطلاب', Users],
+    ['teachers', 'المدرسون', GraduationCap],
+    ['groups', 'المجموعات', BookOpen],
+    ['schedules', 'الجداول', CalendarDays],
+    ['scan', 'مسح QR', ScanLine],
+    ['visits', 'سجل الزيارات', History],
+    ['staff', 'موظفات الاستقبال', UserPlus],
+    ['finance', 'الحسابات', Wallet]
+  ];
 
   useEffect(() => {
     if (!supabase) return;
     let alive = true;
 
     supabase.auth.getSession().then(({ data, error: e }) => {
-      if (alive) {
-        if (e) setError(e.message);
-        setSession(data?.session || null);
-      }
+      if (!alive) return;
+      if (e) setError(e.message);
+      setSession(data?.session || null);
     });
 
     const { data: { subscription } } =
@@ -73,6 +99,7 @@ function App() {
         if (event === 'PASSWORD_RECOVERY') setPage('reset-password');
         if (event === 'SIGNED_OUT') {
           setProfile(null);
+          setProfileReady(false);
           setPage('home');
         }
       });
@@ -84,57 +111,72 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (session) loadProfile();
-    else setProfile(null);
+    if (!session) {
+      setProfile(null);
+      setProfileReady(false);
+      return;
+    }
+    loadProfile();
   }, [session]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || !profileReady || !profile) return;
+    if (reception && !['scan'].includes(page)) {
+      setPage('scan');
+      return;
+    }
     loadPageData();
-  }, [session, page]);
+  }, [session, profileReady, profile, page]);
 
   async function loadProfile() {
+    setProfileReady(false);
     const { data, error: e } = await supabase
       .from('staff_profiles')
       .select('user_id,full_name,role,active')
       .eq('user_id', session.user.id)
       .maybeSingle();
 
-    if (e) setError('تعذر تحميل الصلاحيات: ' + e.message);
-    else if (!data?.active) setError('الحساب غير مفعّل أو لا يوجد له ملف موظف.');
-    else setProfile(data);
+    if (e) {
+      setError('تعذر تحميل الصلاحيات: ' + e.message);
+      await supabase.auth.signOut();
+      return;
+    }
+    if (!data?.active || !['admin', 'reception'].includes(data.role)) {
+      setError('الحساب غير مفعّل أو لا يملك صلاحية الدخول.');
+      await supabase.auth.signOut();
+      return;
+    }
+    setProfile(data);
+    setProfileReady(true);
+    if (data.role === 'reception') setPage('scan');
   }
 
   async function loadPageData() {
     if (page === 'home') {
-      await Promise.all([
-        loadStudents(false), loadTeachers(false), loadGroups(false)
-      ]);
+      await Promise.all([loadStudents(false), loadTeachers(false), loadGroups(false), loadVisits(false)]);
     }
     if (page === 'students') await loadStudents();
     if (page === 'teachers') await loadTeachers();
     if (page === 'groups') await loadGroups();
     if (page === 'schedules') await loadSchedules();
     if (page === 'finance') await loadFinance();
+    if (page === 'visits') await loadVisits();
+    if (page === 'staff') await loadStaff();
   }
 
   async function runLoad(fn) {
     setBusy(true);
     setError('');
-    try {
-      await fn();
-    } finally {
-      setBusy(false);
-    }
+    try { await fn(); }
+    finally { setBusy(false); }
   }
 
   async function loadStudents(show = true) {
     if (show) setBusy(true);
     const { data, error: e } = await supabase
       .from('students')
-      .select('id,student_code,full_name,grade,active,created_at')
+      .select('id,student_code,full_name,stage,grade,phone,active,created_at')
       .order('full_name');
-
     if (e) setError('تعذر تحميل الطلاب: ' + e.message);
     else setStudents(data || []);
     if (show) setBusy(false);
@@ -142,10 +184,8 @@ function App() {
 
   async function loadTeachers() {
     await runLoad(async () => {
-      const { data, error: e } = await supabase
-        .from('teachers')
-        .select('*')
-        .order('full_name');
+      const { data, error: e } = await supabase.from('teachers')
+        .select('*').order('full_name');
       if (e) setError('تعذر تحميل المدرسين: ' + e.message);
       else setTeachers(data || []);
     });
@@ -153,8 +193,7 @@ function App() {
 
   async function loadGroups() {
     await runLoad(async () => {
-      const { data, error: e } = await supabase
-        .from('teaching_groups')
+      const { data, error: e } = await supabase.from('teaching_groups')
         .select('id,group_name,grade,room,active,teacher_id,teachers(full_name)')
         .order('group_name');
       if (e) setError('تعذر تحميل المجموعات: ' + e.message);
@@ -164,11 +203,9 @@ function App() {
 
   async function loadSchedules() {
     await runLoad(async () => {
-      const { data, error: e } = await supabase
-        .from('schedules')
+      const { data, error: e } = await supabase.from('schedules')
         .select('id,group_id,day_of_week,starts_at,ends_at,teaching_groups(group_name)')
-        .order('day_of_week')
-        .order('starts_at');
+        .order('day_of_week').order('starts_at');
       if (e) setError('تعذر تحميل الجداول: ' + e.message);
       else setSchedules(data || []);
     });
@@ -191,6 +228,28 @@ function App() {
     });
   }
 
+  async function loadVisits(show = true) {
+    if (!admin) return;
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('visits')
+      .select('id,student_id,entry_at,exit_at,entry_staff,exit_staff,students(full_name,student_code)')
+      .order('entry_at', { ascending: false }).limit(500);
+    if (e) setError('تعذر تحميل سجل الزيارات: ' + e.message);
+    else setVisits(data || []);
+    if (show) setBusy(false);
+  }
+
+  async function loadStaff() {
+    if (!admin) return;
+    await runLoad(async () => {
+      const { data, error: e } = await supabase.from('staff_profiles')
+        .select('user_id,full_name,role,active,created_at')
+        .eq('role', 'reception').order('full_name');
+      if (e) setError('تعذر تحميل الموظفات: ' + e.message);
+      else setStaff(data || []);
+    });
+  }
+
   async function signIn(e) {
     e.preventDefault();
     setError('');
@@ -206,6 +265,7 @@ function App() {
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
+    setProfileReady(false);
     setPage('home');
   }
 
@@ -220,17 +280,22 @@ function App() {
       p_guardian_name: studentForm.guardian_name.trim(),
       p_guardian_whatsapp: studentForm.guardian_whatsapp.trim()
     };
-
-    if (Object.values(p).some(v => !v)) {
-      return setError('أكمل كل البيانات.');
-    }
+    if (Object.values(p).some(v => !v)) return setError('أكمل البيانات المطلوبة.');
 
     setBusy(true);
-    const { error: e2 } = await supabase.rpc(
-      'create_student_with_guardian', p
-    );
+    const { data, error: e2 } = await supabase.rpc('create_student_with_guardian', p);
+    if (!e2 && data && (studentForm.stage || studentForm.phone)) {
+      const { error: updateError } = await supabase.from('students')
+        .update({
+          stage: studentForm.stage || null,
+          phone: studentForm.phone || null
+        }).eq('id', data);
+      if (updateError) {
+        setBusy(false);
+        return setError('تم إنشاء الطالب لكن تعذر حفظ المرحلة أو الهاتف: ' + updateError.message);
+      }
+    }
     setBusy(false);
-
     if (e2) return setError(e2.message);
     setStudentForm(emptyStudent);
     setForm(null);
@@ -238,36 +303,27 @@ function App() {
     loadStudents(false);
   }
 
-  async function saveEntity(e, table, fields, label) {
+  async function saveEntity(e, table, fields, label, reload) {
     e.preventDefault();
     if (!admin) return setError('هذه العملية للمدير فقط.');
-
     const values = {};
-    fields.forEach(k => {
-      values[k] = form[k] === '' ? null : form[k];
-    });
-
+    fields.forEach(k => { values[k] = form[k] === '' ? null : form[k]; });
     setBusy(true);
     const request = editing
       ? supabase.from(table).update(values).eq('id', editing.id)
       : supabase.from(table).insert(values);
-
     const { error: e2 } = await request;
     setBusy(false);
-
     if (e2) return setError('تعذر حفظ ' + label + ': ' + e2.message);
     setForm(null);
     setEditing(null);
     setNotice('تم حفظ ' + label + ' بنجاح.');
-
-    if (table === 'teachers') loadTeachers();
-    if (table === 'teaching_groups') loadGroups();
-    if (table === 'schedules') loadSchedules();
+    reload();
   }
 
   function beginAdd(defaults) {
     setEditing(null);
-    setForm(defaults);
+    setForm({ ...defaults });
     setError('');
     setNotice('');
   }
@@ -283,42 +339,36 @@ function App() {
 
   async function toggleRow(table, item, reload) {
     if (!admin) return setError('هذه العملية للمدير فقط.');
-    const { error: e } = await supabase
-      .from(table)
-      .update({ active: !item.active })
-      .eq('id', item.id);
-
+    const { error: e } = await supabase.from(table)
+      .update({ active: !item.active }).eq('id', item.id);
     if (e) setError(e.message);
     else {
-      setNotice(item.active
-        ? 'تم الإيقاف مع الاحتفاظ بالبيانات.'
-        : 'تمت إعادة التفعيل.');
+      setNotice(item.active ? 'تم الإيقاف مع الاحتفاظ بالبيانات.' : 'تمت إعادة التفعيل.');
       reload();
     }
   }
 
-  async function deleteRow(table, item, label, reload) {
+  async function deleteStudent(student) {
     if (!admin) return setError('الحذف للمدير فقط.');
-    if (!window.confirm(`تأكيد الحذف النهائي لـ ${label}؟`)) return;
-
-    const { error: e } = await supabase
-      .from(table)
-      .delete()
-      .eq('id', item.id);
-
+    if (!window.confirm(`تأكيد الحذف النهائي للطالب ${student.full_name}؟`)) return;
+    setBusy(true);
+    const { error: e } = await supabase.rpc('delete_student_permanently', {
+      p_student_id: student.id
+    });
+    setBusy(false);
     if (e) setError('لم يتم الحذف: ' + e.message);
     else {
-      setNotice('تم الحذف.');
-      reload();
+      setNotice('تم حذف الطالب.');
+      loadStudents();
     }
   }
 
   async function issueQR(student) {
     if (!admin) return setError('إصدار QR للمدير فقط.');
     setBusy(true);
-    const { data, error: e } = await supabase.rpc(
-      'issue_student_qr', { p_student_id: student.id }
-    );
+    const { data, error: e } = await supabase.rpc('issue_student_qr', {
+      p_student_id: student.id
+    });
     setBusy(false);
     if (e) return setError(e.message);
     setQrData(data);
@@ -326,23 +376,55 @@ function App() {
     setPage('student-qr');
   }
 
+  async function downloadQR() {
+    if (!qrData) return;
+    try {
+      const dataUrl = await QRCode.toDataURL(qrData, { width: 600, margin: 2 });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `QR-${selected?.student_code || 'student'}.png`;
+      a.click();
+    } catch (e) {
+      setError('تعذر تجهيز صورة QR: ' + e.message);
+    }
+  }
+
+  async function shareQR() {
+    if (!qrData) return;
+    const text = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}. احتفظ بها لاستخدامها عند الحضور والانصراف.`;
+    try {
+      const dataUrl = await QRCode.toDataURL(qrData, { width: 600, margin: 2 });
+      const blob = await (await fetch(dataUrl)).blob();
+      const file = new File([blob], 'student-qr.png', { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'بطاقة الطالب', text });
+      } else {
+        await downloadQR();
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+      }
+    } catch {
+      await downloadQR();
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    }
+  }
+
   async function processQR(token) {
-    const { data, error: e } = await supabase.rpc(
-      'process_student_qr', { p_token: token }
-    );
+    const { data, error: e } = await supabase.rpc('process_student_qr', {
+      p_token: token
+    });
     if (e) throw e;
+    if (!data?.success) throw new Error(data?.message || 'تعذر تسجيل الحركة.');
+    setScanResult(data);
     return data;
   }
 
   async function addPayment(e) {
     e.preventDefault();
     if (!admin) return setError('تسجيل المدفوعات للمدير فقط.');
-
     const amount = Number(paymentForm.amount);
     if (!paymentForm.student_id || !Number.isFinite(amount) || amount <= 0) {
       return setError('اختر الطالب واكتب مبلغًا صحيحًا.');
     }
-
     setBusy(true);
     const { error: e2 } = await supabase.from('student_payments').insert({
       student_id: paymentForm.student_id,
@@ -350,434 +432,550 @@ function App() {
       notes: paymentForm.notes || null
     });
     setBusy(false);
-
     if (e2) return setError('تعذر تسجيل الدفعة: ' + e2.message);
     setPaymentForm({ student_id: '', amount: '', notes: '' });
     setNotice('تم تسجيل الدفعة.');
     loadFinance();
   }
 
-  const nav = [
-    ['home', 'لوحة التحكم', LayoutDashboard],
-    ['students', 'الطلاب', Users],
-    ['teachers', 'المدرسون', GraduationCap],
-    ['groups', 'المجموعات', BookOpen],
-    ['schedules', 'الجداول', CalendarDays],
-    ['scan', 'مسح QR', ScanLine],
-    ['finance', 'الحسابات', Wallet]
-  ];
+  async function createReception(e) {
+    e.preventDefault();
+    if (!admin) return;
+    if (!staffForm.full_name.trim() || !staffForm.email.trim() || staffForm.password.length < 8) {
+      return setError('أدخل الاسم والبريد وكلمة مرور من 8 أحرف على الأقل.');
+    }
+    setBusy(true);
+    const { data, error: e2 } = await supabase.functions.invoke('manage-reception-users', {
+      body: {
+        action: 'create',
+        full_name: staffForm.full_name.trim(),
+        email: staffForm.email.trim(),
+        password: staffForm.password
+      }
+    });
+    setBusy(false);
+    if (e2) return setError('تعذر إنشاء الحساب: ' + e2.message);
+    if (data?.error) return setError(data.error);
+    setStaffForm({ full_name: '', email: '', password: '' });
+    setNotice('تم إنشاء حساب موظفة الاستقبال.');
+    loadStaff();
+  }
+
+  async function setReceptionActive(member, active) {
+    if (!admin) return;
+    const ok = window.confirm(active ? 'تفعيل حساب الموظفة؟' : 'إيقاف حساب الموظفة؟');
+    if (!ok) return;
+    setBusy(true);
+    const { data, error: e } = await supabase.functions.invoke('manage-reception-users', {
+      body: { action: 'set_active', user_id: member.user_id, active }
+    });
+    setBusy(false);
+    if (e) return setError(e.message);
+    if (data?.error) return setError(data.error);
+    setNotice(data?.message || 'تم تحديث الحساب.');
+    loadStaff();
+  }
+
+  function downloadTemplate() {
+    const rows = [{
+      student_code: '1001',
+      full_name: 'اسم الطالب',
+      stage: 'إعدادي',
+      grade: 'الأول',
+      phone: '01000000000',
+      guardian_name: 'اسم ولي الأمر',
+      guardian_whatsapp: '201000000000'
+    }];
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    XLSX.writeFile(wb, 'alrowad-students-template.xlsx');
+  }
+
+  async function readImportFile(file) {
+    setImportPreview([]);
+    setImportErrors([]);
+    if (!file) return;
+    try {
+      const data = await file.arrayBuffer();
+      const wb = XLSX.read(data, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      if (rows.length > 5000) return setError('الحد الأقصى 5000 طالب في الملف الواحد.');
+      const normalized = rows.map((r, i) => ({
+        row_number: i + 2,
+        student_code: String(r.student_code || '').trim(),
+        full_name: String(r.full_name || '').trim(),
+        stage: String(r.stage || '').trim(),
+        grade: String(r.grade || '').trim(),
+        phone: String(r.phone || '').trim(),
+        guardian_name: String(r.guardian_name || '').trim(),
+        guardian_whatsapp: String(r.guardian_whatsapp || '').trim()
+      }));
+      const errors = [];
+      const seen = new Set();
+      normalized.forEach(r => {
+        if (!r.student_code || !r.full_name || !r.guardian_name || !r.guardian_whatsapp) {
+          errors.push(`السطر ${r.row_number}: بيانات أساسية ناقصة.`);
+        }
+        if (seen.has(r.student_code) && r.student_code) {
+          errors.push(`السطر ${r.row_number}: كود مكرر داخل الملف.`);
+        }
+        if (r.student_code) seen.add(r.student_code);
+      });
+      const existing = new Set(students.map(s => s.student_code));
+      normalized.forEach(r => {
+        if (existing.has(r.student_code)) {
+          errors.push(`السطر ${r.row_number}: الكود ${r.student_code} موجود بالفعل.`);
+        }
+      });
+      setImportPreview(normalized);
+      setImportErrors(errors);
+      setNotice(`تمت قراءة ${normalized.length} صفًا. راجع الأخطاء قبل الاستيراد.`);
+    } catch (e) {
+      setError('تعذر قراءة ملف Excel: ' + e.message);
+    }
+  }
+
+  async function importStudents() {
+    if (!admin || !importPreview.length) return;
+    if (importErrors.length) return setError('عالج الأخطاء الظاهرة قبل الاستيراد.');
+    const payload = importPreview.map(r => ({
+      student_code: r.student_code,
+      full_name: r.full_name,
+      stage: r.stage,
+      grade: r.grade,
+      phone: r.phone,
+      guardian_name: r.guardian_name,
+      guardian_whatsapp: r.guardian_whatsapp
+    }));
+    setBusy(true);
+    const { data, error: e } = await supabase.rpc('import_students_bulk', {
+      p_students: payload
+    });
+    setBusy(false);
+    if (e) return setError('تعذر الاستيراد: ' + e.message);
+    setNotice(`انتهى الاستيراد: تمت إضافة ${data?.added ?? 0}، وتم تخطي ${data?.skipped ?? 0}.`);
+    setImportErrors(data?.errors || []);
+    setImportPreview([]);
+    loadStudents();
+  }
+
+  function filteredStudents() {
+    const q = query.trim().toLowerCase();
+    return students.filter(s =>
+      [s.full_name, s.student_code, s.phone, s.grade, s.stage]
+        .some(v => String(v || '').toLowerCase().includes(q))
+    );
+  }
 
   if (page === 'reset-password') {
-    return (
-      <div className="login-wrap">
-        <div className="login-card">
-          <h1>تعيين كلمة مرور جديدة</h1>
-          <form onSubmit={async e => {
-            e.preventDefault();
-            if (newPassword.length < 8 || newPassword !== confirmPassword) {
-              return setError('تأكد من كلمة المرور (8 أحرف على الأقل).');
-            }
-            setBusy(true);
-            const { error: e2 } = await supabase.auth.updateUser({
-              password: newPassword
-            });
-            setBusy(false);
-            if (e2) setError(e2.message);
-            else {
-              setNotice('تم تغيير كلمة المرور.');
-              await signOut();
-            }
-          }}>
-            <label>كلمة المرور الجديدة</label>
-            <input type="password" value={newPassword}
-              onChange={e => setNewPassword(e.target.value)} required />
-            <label>تأكيد كلمة المرور</label>
-            <input type="password" value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)} required />
-            <button className="primary full" disabled={busy}>حفظ</button>
-          </form>
-          {error && <div className="alert error">{error}</div>}
-          {notice && <div className="alert info">{notice}</div>}
-        </div>
-      </div>
-    );
+    return <div className="login-wrap"><div className="login-card">
+      <h1>تعيين كلمة مرور جديدة</h1>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        if (newPassword.length < 8 || newPassword !== confirmPassword) {
+          return setError('تأكد من كلمة المرور (8 أحرف على الأقل).');
+        }
+        setBusy(true);
+        const { error: e2 } = await supabase.auth.updateUser({ password: newPassword });
+        setBusy(false);
+        if (e2) setError(e2.message);
+        else { setNotice('تم تغيير كلمة المرور.'); await signOut(); }
+      }}>
+        <Field label="كلمة المرور الجديدة" type="password" value={newPassword}
+          change={setNewPassword} />
+        <Field label="تأكيد كلمة المرور" type="password" value={confirmPassword}
+          change={setConfirmPassword} />
+        <button className="primary full" disabled={busy}>حفظ</button>
+      </form>
+      {error && <div className="alert error">{error}</div>}
+      {notice && <div className="alert info">{notice}</div>}
+    </div></div>;
   }
 
   if (!session) {
-    return (
-      <div className="login-wrap">
-        <div className="login-card">
-          <div className="brand-mark">RP</div>
-          <p className="eyebrow">ALROWAD PRO</p>
-          <h1>إدارة السنتر التعليمي</h1>
-          <p className="muted">سجّل الدخول بحساب الموظف.</p>
-          <form onSubmit={signIn}>
-            <label>البريد الإلكتروني</label>
-            <input type="email" value={email}
-              onChange={e => setEmail(e.target.value)} required />
-            <label>كلمة المرور</label>
-            <input type="password" value={password}
-              onChange={e => setPassword(e.target.value)} required />
-            <button className="primary full" disabled={busy}>
-              {busy ? 'جارٍ الدخول...' : 'تسجيل الدخول'}
-            </button>
-          </form>
-          {error && <div className="alert error">{error}</div>}
-          {!supabase && <div className="alert info">إعدادات Supabase غير موجودة.</div>}
-          <div className="secure">
-            <ShieldCheck size={16} /> لا تشارك كلمة المرور أو مفاتيح المشروع.
-          </div>
-        </div>
-      </div>
-    );
+    return <div className="login-wrap"><div className="login-card">
+      <div className="brand-mark">RP</div>
+      <p className="eyebrow">ALROWAD PRO</p>
+      <h1>إدارة السنتر التعليمي</h1>
+      <p className="muted">سجّل الدخول بحساب الموظف.</p>
+      <form onSubmit={signIn}>
+        <Field label="البريد الإلكتروني" value={email} change={setEmail} type="email" />
+        <Field label="كلمة المرور" value={password} change={setPassword} type="password" />
+        <button className="primary full" disabled={busy}>
+          {busy ? 'جارٍ الدخول...' : 'تسجيل الدخول'}
+        </button>
+      </form>
+      {error && <div className="alert error">{error}</div>}
+      {!supabase && <div className="alert info">إعدادات Supabase غير موجودة.</div>}
+      <div className="secure"><ShieldCheck size={16} /> لا تشارك كلمة المرور أو مفاتيح المشروع.</div>
+    </div></div>;
   }
 
-  return (
-    <div className="app-shell">
-      <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}>
-        <div className="brand">
-          <div className="brand-mark small">RP</div>
-          <div><b>سنتر الرواد برو</b><small>إدارة السنتر</small></div>
-          <button className="icon-btn mobile-close"
-            onClick={() => setMobileOpen(false)}><X /></button>
+  if (!profileReady || !profile) {
+    return <div className="login-wrap"><div className="login-card">
+      <p>جارٍ تحميل صلاحيات الحساب...</p>
+      {error && <div className="alert error">{error}</div>}
+    </div></div>;
+  }
+
+  const visibleNav = nav.filter(([id]) => {
+    if (reception) return id === 'scan';
+    if (!admin) return !['staff', 'finance', 'visits'].includes(id);
+    return true;
+  });
+
+  return <div className="app-shell">
+    <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}>
+      <div className="brand">
+        <div className="brand-mark small">RP</div>
+        <div><b>سنتر الرواد برو</b><small>إدارة السنتر</small></div>
+        <button className="icon-btn mobile-close" onClick={() => setMobileOpen(false)}><X /></button>
+      </div>
+      <div className="nav-label">القائمة الرئيسية</div>
+      {visibleNav.map(([id, label, Icon]) => <button key={id}
+        className={'nav-item ' + (page === id ? 'active' : '')}
+        onClick={() => {
+          setPage(id); setMobileOpen(false); setError(''); setNotice(''); setQuery('');
+        }}>
+        <Icon size={19} />{label}
+      </button>)}
+      <div className="sidebar-bottom">
+        <div className="user-mini">
+          <UserRound />
+          <div><b>{profile.full_name || session.user.email}</b>
+            <small>{admin ? 'مدير السنتر' : 'موظفة استقبال'}</small></div>
         </div>
+        <button className="nav-item" onClick={signOut}><LogOut size={19} /> تسجيل الخروج</button>
+      </div>
+    </aside>
 
-        <div className="nav-label">القائمة الرئيسية</div>
-        {nav.filter(([id]) => id !== 'finance' || admin).map(([id, label, Icon]) => (
-          <button key={id}
-            className={'nav-item ' + (page === id ? 'active' : '')}
-            onClick={() => {
-              setPage(id);
-              setMobileOpen(false);
-              setError('');
-              setNotice('');
-            }}>
-            <Icon size={19} />{label}
-          </button>
-        ))}
+    <main className="main">
+      <header className="topbar">
+        <button className="icon-btn menu-btn" onClick={() => setMobileOpen(true)}><Menu /></button>
+        <div>
+          <b>{nav.find(n => n[0] === page)?.[1] || 'سنتر الرواد برو'}</b>
+          <small>مرحباً بك في سنتر الرواد برو</small>
+        </div>
+        <button className="icon-btn" title="الإشعارات"><Bell /></button>
+      </header>
 
-        <div className="sidebar-bottom">
-          <div className="user-mini">
-            <UserRound />
-            <div>
-              <b>{profile?.full_name || session.user.email}</b>
-              <small>{admin ? 'مدير السنتر' :
-                profile?.role === 'reception' ? 'موظف استقبال' : 'حساب مسجل'}</small>
-            </div>
+      <div className="content">
+        {error && <div className="alert error">{error}</div>}
+        {notice && <div className="alert info">{notice}</div>}
+
+        {page === 'home' && admin && <>
+          <div className="welcome">
+            <div><p className="eyebrow">لوحة الإدارة</p>
+              <h1>كل تفاصيل السنتر في مكان واحد</h1>
+              <p>إدارة الطلاب والمدرسين والمجموعات والحضور.</p></div>
+            <div className="welcome-icon"><LayoutDashboard size={42} /></div>
           </div>
-          <button className="nav-item" onClick={signOut}>
-            <LogOut size={19} /> تسجيل الخروج
-          </button>
-        </div>
-      </aside>
-
-      <main className="main">
-        <header className="topbar">
-          <button className="icon-btn menu-btn"
-            onClick={() => setMobileOpen(true)}><Menu /></button>
-          <div>
-            <b>{nav.find(n => n[0] === page)?.[1] || 'سنتر الرواد برو'}</b>
-            <small>مرحباً بك في سنتر الرواد برو</small>
+          <div className="stats">
+            <Stat icon={Users} title="الطلاب" value={students.length} hint="إجمالي الطلاب" />
+            <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="إجمالي المدرسين" />
+            <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="إجمالي المجموعات" />
+            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="زيارات مفتوحة حسب السجل المحمّل" />
           </div>
-          <button className="icon-btn" title="الإشعارات"><Bell /></button>
-        </header>
+          <h2>آخر الزيارات</h2>
+          <DataTable headers={['الطالب', 'الكود', 'الدخول', 'الخروج', 'الحالة']}
+            rows={visits.slice(0, 10).map(v => <>
+              <td>{v.students?.full_name || '—'}</td>
+              <td>{v.students?.student_code || '—'}</td>
+              <td>{dateText(v.entry_at)}</td>
+              <td>{dateText(v.exit_at)}</td>
+              <td>{v.exit_at ? 'غادر' : 'داخل السنتر'}</td>
+            </>)} />
+        </>}
 
-        <div className="content">
-          {error && <div className="alert error">{error}</div>}
-          {notice && <div className="alert info">{notice}</div>}
+        {page === 'students' && <>
+          <Head title="الطلاب" sub="إدارة بيانات الطلاب وأولياء الأمور" refresh={() => loadStudents()} />
+          {admin && <div className="toolbar-actions">
+            <button className="primary" onClick={() => {
+              setStudentForm(emptyStudent); setForm({ kind: 'student' }); setEditing(null);
+            }}>＋ إضافة طالب</button>
+            <button className="secondary" onClick={downloadTemplate}><Download size={16} /> قالب Excel</button>
+          </div>}
 
-          {page === 'home' && <>
-            <div className="welcome">
-              <div>
-                <p className="eyebrow">لوحة الإدارة</p>
-                <h1>كل تفاصيل السنتر في مكان واحد</h1>
-                <p>إدارة الطلاب والمدرسين والمجموعات والحضور.</p>
-              </div>
-              <div className="welcome-icon"><LayoutDashboard size={42} /></div>
-            </div>
-            <div className="stats">
-              <Stat icon={Users} title="الطلاب" value={students.length} hint="إجمالي الطلاب" />
-              <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="إجمالي المدرسين" />
-              <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="إجمالي المجموعات" />
-              <Stat icon={CalendarDays} title="الجداول" value={schedules.length} hint="المواعيد المسجلة" />
-            </div>
-          </>}
+          {form?.kind === 'student' && <PanelForm title="إضافة طالب" onSubmit={saveStudent}
+            busy={busy} cancel={() => setForm(null)}>
+            <Field label="كود الطالب" value={studentForm.student_code}
+              change={v => setStudentForm({ ...studentForm, student_code: v })} />
+            <Field label="اسم الطالب" value={studentForm.full_name}
+              change={v => setStudentForm({ ...studentForm, full_name: v })} />
+            <Field label="المرحلة" value={studentForm.stage}
+              change={v => setStudentForm({ ...studentForm, stage: v })} />
+            <Field label="الصف" value={studentForm.grade}
+              change={v => setStudentForm({ ...studentForm, grade: v })} />
+            <Field label="هاتف الطالب" value={studentForm.phone}
+              change={v => setStudentForm({ ...studentForm, phone: v })} />
+            <Field label="اسم ولي الأمر" value={studentForm.guardian_name}
+              change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
+            <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp}
+              change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
+          </PanelForm>}
 
-          {page === 'students' && <>
-            <Head title="الطلاب" sub="إدارة بيانات الطلاب وأولياء الأمور"
-              refresh={() => loadStudents()} />
-            {admin && <button className="primary" onClick={() => {
-              setStudentForm(emptyStudent); setForm({ kind: 'student' });
-            }}>＋ إضافة طالب</button>}
+          {admin && <div className="panel">
+            <h2><FileSpreadsheet size={18} /> استيراد الطلاب من Excel</h2>
+            <p className="muted">استخدم قالب Excel، والحد الأقصى 5000 طالب في الملف الواحد.</p>
+            <input type="file" accept=".xlsx,.xls" onChange={e => readImportFile(e.target.files?.[0])} />
+            {importPreview.length > 0 && <>
+              <p>عدد الصفوف المقروءة: {importPreview.length}</p>
+              {importErrors.length > 0 && <div className="alert error">
+                {importErrors.slice(0, 20).map((x, i) => <div key={i}>{x}</div>)}
+                {importErrors.length > 20 && <p>وأخطاء أخرى...</p>}
+              </div>}
+              <button className="primary" disabled={busy || importErrors.length > 0}
+                onClick={importStudents}>استيراد الطلاب</button>
+              <button className="secondary" onClick={() => {
+                setImportPreview([]); setImportErrors([]);
+              }}>إلغاء المعاينة</button>
+            </>}
+          </div>}
 
-            {form?.kind === 'student' && <PanelForm title="إضافة طالب"
-              onSubmit={saveStudent} busy={busy} cancel={() => setForm(null)}>
-              <Field label="كود الطالب" value={studentForm.student_code}
-                change={v => setStudentForm({ ...studentForm, student_code: v })} />
-              <Field label="اسم الطالب" value={studentForm.full_name}
-                change={v => setStudentForm({ ...studentForm, full_name: v })} />
-              <Field label="الصف" value={studentForm.grade}
-                change={v => setStudentForm({ ...studentForm, grade: v })} />
-              <Field label="اسم ولي الأمر" value={studentForm.guardian_name}
-                change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
-              <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp}
-                change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
-            </PanelForm>}
+          {editing && page === 'students' && <PanelForm title="تعديل الطالب"
+            onSubmit={async e => {
+              e.preventDefault();
+              const { error: e2 } = await supabase.from('students').update({
+                student_code: form.student_code, full_name: form.full_name,
+                stage: form.stage || null, grade: form.grade || null, phone: form.phone || null
+              }).eq('id', editing.id);
+              if (e2) setError(e2.message);
+              else { setNotice('تم تعديل الطالب.'); setEditing(null); setForm(null); loadStudents(); }
+            }} cancel={() => { setEditing(null); setForm(null); }}>
+            <Field label="الكود" value={form.student_code} change={v => setForm({ ...form, student_code: v })} />
+            <Field label="الاسم" value={form.full_name} change={v => setForm({ ...form, full_name: v })} />
+            <Field label="المرحلة" value={form.stage} change={v => setForm({ ...form, stage: v })} />
+            <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} />
+            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} />
+          </PanelForm>}
 
-            {editing && page === 'students' && <PanelForm title="تعديل الطالب"
-              onSubmit={async e => {
-                e.preventDefault();
-                const { error: e2 } = await supabase.from('students').update({
-                  student_code: form.student_code,
-                  full_name: form.full_name,
-                  grade: form.grade || null
-                }).eq('id', editing.id);
-                if (e2) setError(e2.message);
-                else {
-                  setNotice('تم تعديل الطالب.');
-                  setEditing(null); setForm(null); loadStudents();
-                }
-              }}
-              cancel={() => { setEditing(null); setForm(null); }}>
-              <Field label="الكود" value={form.student_code}
-                change={v => setForm({ ...form, student_code: v })} />
-              <Field label="الاسم" value={form.full_name}
-                change={v => setForm({ ...form, full_name: v })} />
-              <Field label="الصف" value={form.grade}
-                change={v => setForm({ ...form, grade: v })} />
-            </PanelForm>}
+          <SearchBox query={query} setQuery={setQuery} />
+          <DataTable headers={['الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', ...(admin ? ['الإجراءات'] : [])]}
+            rows={filteredStudents().map(s => <>
+              <td>{s.student_code}</td><td>{s.full_name}</td>
+              <td>{s.stage || '—'}</td><td>{s.grade || '—'}</td>
+              <td>{s.phone || '—'}</td><td>{s.active ? 'نشط' : 'متوقف'}</td>
+              <td><button className="text-btn" disabled={!s.active || !admin}
+                onClick={() => issueQR(s)}>إصدار QR</button></td>
+              {admin && <td>
+                <button className="text-btn" onClick={() => beginEdit(s,
+                  ['student_code', 'full_name', 'stage', 'grade', 'phone'])}>تعديل</button>
+                <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>
+                  {s.active ? 'إيقاف' : 'تفعيل'}</button>
+                <button className="text-btn" onClick={() => deleteStudent(s)}>حذف</button>
+              </td>}
+            </>)} />
+        </>}
 
-            <SearchBox query={query} setQuery={setQuery} />
-            <DataTable
-              headers={['الكود', 'الاسم', 'الصف', 'الحالة', 'QR', ...(admin ? ['الإجراءات'] : [])]}
-              rows={students.filter(s =>
-                (s.full_name || '').includes(query) ||
-                (s.student_code || '').includes(query)
-              ).map(s => <>
-                <td>{s.student_code}</td>
-                <td>{s.full_name}</td>
-                <td>{s.grade || '—'}</td>
-                <td>{s.active ? 'نشط' : 'متوقف'}</td>
-                <td><button className="text-btn" disabled={!s.active}
-                  onClick={() => issueQR(s)}>إصدار QR</button></td>
-                {admin && <td>
-                  <button className="text-btn"
-                    onClick={() => beginEdit(s, ['student_code', 'full_name', 'grade'])}>تعديل</button>
-                  <button className="text-btn"
-                    onClick={() => toggleRow('students', s, loadStudents)}>
-                    {s.active ? 'إيقاف' : 'تفعيل'}</button>
-                  <button className="text-btn"
-                    onClick={() => deleteRow('students', s, 'الطالب ' + s.full_name, loadStudents)}>حذف</button>
-                </td>}
-              </>)}
-            />
-          </>}
+        {page === 'teachers' && admin && <>
+          <Head title="المدرسون" sub="إضافة وتعديل وإيقاف المدرسين" refresh={loadTeachers} />
+          <button className="primary" onClick={() => beginAdd(emptyTeacher)}>＋ إضافة مدرس</button>
+          {form && <PanelForm title={editing ? 'تعديل مدرس' : 'مدرس جديد'}
+            onSubmit={e => saveEntity(e, 'teachers', ['full_name', 'subject', 'phone'], 'المدرس', loadTeachers)}
+            busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
+            <Field label="اسم المدرس" value={form.full_name} change={v => setForm({ ...form, full_name: v })} />
+            <Field label="المادة" value={form.subject} change={v => setForm({ ...form, subject: v })} />
+            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} />
+          </PanelForm>}
+          <DataTable headers={['الاسم', 'المادة', 'الهاتف', 'الحالة', 'الإجراءات']}
+            rows={teachers.map(t => <>
+              <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}</td>
+              <td>{t.active ? 'نشط' : 'متوقف'}</td><td>
+                <button className="text-btn" onClick={() => beginEdit(t, ['full_name', 'subject', 'phone'])}>تعديل</button>
+                <button className="text-btn" onClick={() => toggleRow('teachers', t, loadTeachers)}>
+                  {t.active ? 'إيقاف' : 'تفعيل'}</button>
+              </td>
+            </>)} />
+        </>}
 
-          {page === 'teachers' && <>
-            <Head title="المدرسون" sub="إضافة وتعديل وإيقاف المدرسين" refresh={loadTeachers} />
-            {admin && <button className="primary"
-              onClick={() => beginAdd(emptyTeacher)}>＋ إضافة مدرس</button>}
-            {form && page === 'teachers' && <PanelForm
-              title={editing ? 'تعديل مدرس' : 'مدرس جديد'}
-              onSubmit={e => saveEntity(e, 'teachers',
-                ['full_name', 'subject', 'phone'], 'المدرس')}
-              busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
-              <Field label="اسم المدرس" value={form.full_name}
-                change={v => setForm({ ...form, full_name: v })} />
-              <Field label="المادة" value={form.subject}
-                change={v => setForm({ ...form, subject: v })} />
-              <Field label="الهاتف" value={form.phone}
-                change={v => setForm({ ...form, phone: v })} />
-            </PanelForm>}
-            <DataTable headers={['الاسم', 'المادة', 'الهاتف', 'الحالة', ...(admin ? ['الإجراءات'] : [])]}
-              rows={teachers.map(t => <>
-                <td>{t.full_name}</td><td>{t.subject || '—'}</td>
-                <td>{t.phone || '—'}</td><td>{t.active ? 'نشط' : 'متوقف'}</td>
-                {admin && <td>
-                  <button className="text-btn"
-                    onClick={() => beginEdit(t, ['full_name', 'subject', 'phone'])}>تعديل</button>
-                  <button className="text-btn"
-                    onClick={() => toggleRow('teachers', t, loadTeachers)}>
-                    {t.active ? 'إيقاف' : 'تفعيل'}</button>
-                  <button className="text-btn"
-                    onClick={() => deleteRow('teachers', t, 'المدرس ' + t.full_name, loadTeachers)}>حذف</button>
-                </td>}
-              </>)} />
-          </>}
+        {page === 'groups' && admin && <>
+          <Head title="المجموعات" sub="إدارة المجموعات وربط المدرسين" refresh={loadGroups} />
+          <button className="primary" onClick={() => beginAdd(emptyGroup)}>＋ إضافة مجموعة</button>
+          {form && <PanelForm title={editing ? 'تعديل مجموعة' : 'مجموعة جديدة'}
+            onSubmit={e => saveEntity(e, 'teaching_groups',
+              ['group_name', 'grade', 'room', 'teacher_id'], 'المجموعة', loadGroups)}
+            busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
+            <Field label="اسم المجموعة" value={form.group_name} change={v => setForm({ ...form, group_name: v })} />
+            <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} />
+            <Field label="القاعة" value={form.room} change={v => setForm({ ...form, room: v })} />
+            <label>المدرس<select value={form.teacher_id || ''}
+              onChange={e => setForm({ ...form, teacher_id: e.target.value })}>
+              <option value="">بدون مدرس</option>
+              {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+            </select></label>
+          </PanelForm>}
+          <DataTable headers={['المجموعة', 'المدرس', 'الصف', 'القاعة', 'الحالة', 'الإجراءات']}
+            rows={groups.map(g => <>
+              <td>{g.group_name}</td><td>{g.teachers?.full_name || '—'}</td>
+              <td>{g.grade || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
+              <td><button className="text-btn" onClick={() => beginEdit(g, ['group_name', 'grade', 'room', 'teacher_id'])}>تعديل</button>
+                <button className="text-btn" onClick={() => toggleRow('teaching_groups', g, loadGroups)}>
+                  {g.active ? 'إيقاف' : 'تفعيل'}</button></td>
+            </>)} />
+        </>}
 
-          {page === 'groups' && <>
-            <Head title="المجموعات" sub="إدارة المجموعات وربط المدرسين" refresh={loadGroups} />
-            {admin && <button className="primary"
-              onClick={() => beginAdd(emptyGroup)}>＋ إضافة مجموعة</button>}
-            {form && page === 'groups' && <PanelForm
-              title={editing ? 'تعديل مجموعة' : 'مجموعة جديدة'}
-              onSubmit={e => saveEntity(e, 'teaching_groups',
-                ['group_name', 'grade', 'room', 'teacher_id'], 'المجموعة')}
-              busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
-              <Field label="اسم المجموعة" value={form.group_name}
-                change={v => setForm({ ...form, group_name: v })} />
-              <Field label="الصف" value={form.grade}
-                change={v => setForm({ ...form, grade: v })} />
-              <Field label="القاعة" value={form.room}
-                change={v => setForm({ ...form, room: v })} />
-              <label>المدرس
-                <select value={form.teacher_id || ''}
-                  onChange={e => setForm({ ...form, teacher_id: e.target.value })}>
-                  <option value="">بدون مدرس</option>
-                  {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                </select>
+        {page === 'schedules' && admin && <>
+          <Head title="الجداول والحصص" sub="مواعيد المجموعات الأسبوعية" refresh={loadSchedules} />
+          <button className="primary" onClick={() => beginAdd(emptySchedule)}>＋ إضافة موعد</button>
+          {form && <PanelForm title="موعد جديد"
+            onSubmit={e => saveEntity(e, 'schedules',
+              ['group_id', 'day_of_week', 'starts_at', 'ends_at'], 'الموعد', loadSchedules)}
+            busy={busy} cancel={() => setForm(null)}>
+            <label>المجموعة<select required value={form.group_id}
+              onChange={e => setForm({ ...form, group_id: e.target.value })}>
+              <option value="">اختر مجموعة</option>
+              {groups.filter(g => g.active).map(g => <option key={g.id} value={g.id}>{g.group_name}</option>)}
+            </select></label>
+            <label>اليوم<select value={form.day_of_week}
+              onChange={e => setForm({ ...form, day_of_week: e.target.value })}>
+              {days.map((d, i) => <option key={i} value={i}>{d}</option>)}
+            </select></label>
+            <Field label="من" type="time" value={form.starts_at} change={v => setForm({ ...form, starts_at: v })} />
+            <Field label="إلى" type="time" value={form.ends_at} change={v => setForm({ ...form, ends_at: v })} />
+          </PanelForm>}
+          <DataTable headers={['المجموعة', 'اليوم', 'من', 'إلى']}
+            rows={schedules.map(s => <>
+              <td>{s.teaching_groups?.group_name || '—'}</td>
+              <td>{days[s.day_of_week] || '—'}</td>
+              <td>{String(s.starts_at || '').slice(0, 5)}</td>
+              <td>{String(s.ends_at || '').slice(0, 5)}</td>
+            </>)} />
+        </>}
+
+        {page === 'scan' && <Scanner onScan={processQR} result={scanResult}
+          setResult={setScanResult} />}
+
+        {page === 'student-qr' && admin && <>
+          <Head title="بطاقة الطالب" sub="رمز QR الخاص بالطالب" />
+          <div className="qr-card">
+            <h2>{selected?.full_name}</h2>
+            <p>{selected?.student_code} · {selected?.grade || '—'}</p>
+            <QRCodeCanvas value={qrData} />
+            <p className="muted">احتفظ بالرمز وشاركه مع الطالب أو ولي الأمر بطريقة آمنة.</p>
+            <button className="secondary" onClick={() => navigator.clipboard?.writeText(qrData)}>
+              <Copy size={16} /> نسخ الرمز
+            </button>
+            <button className="secondary" onClick={downloadQR}><Download size={16} /> تنزيل صورة QR</button>
+            <button className="secondary" onClick={shareQR}>مشاركة QR / واتساب</button>
+            <button className="secondary" onClick={() => setPage('students')}>العودة للطلاب</button>
+          </div>
+        </>}
+
+        {page === 'visits' && admin && <>
+          <Head title="سجل الزيارات" sub="متابعة دخول وخروج الطلاب" refresh={loadVisits} />
+          <div className="stats">
+            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من آخر 500 زيارة محمّلة" />
+            <Stat icon={History} title="سجلات الزيارات" value={visits.length} hint="آخر 500 زيارة" />
+          </div>
+          <SearchBox query={query} setQuery={setQuery} />
+          <DataTable headers={['الطالب', 'الكود', 'وقت الدخول', 'وقت الخروج', 'الحالة']}
+            rows={visits.filter(v =>
+              (v.students?.full_name || '').includes(query) ||
+              (v.students?.student_code || '').includes(query)
+            ).map(v => <>
+              <td>{v.students?.full_name || '—'}</td>
+              <td>{v.students?.student_code || '—'}</td>
+              <td>{dateText(v.entry_at)}</td><td>{dateText(v.exit_at)}</td>
+              <td>{v.exit_at ? 'غادر' : 'داخل السنتر'}</td>
+            </>)} />
+          <p className="muted">هذه الشاشة تعرض آخر 500 زيارة. أسماء الموظفين غير معروضة في هذه النسخة.</p>
+        </>}
+
+        {page === 'staff' && admin && <>
+          <Head title="موظفات الاستقبال" sub="إنشاء الحسابات وتفعيلها وإيقافها" refresh={loadStaff} />
+          <div className="panel">
+            <h2>إنشاء حساب موظفة استقبال</h2>
+            <form onSubmit={createReception} style={{ display: 'grid', gap: 12 }}>
+              <Field label="اسم الموظفة" value={staffForm.full_name}
+                change={v => setStaffForm({ ...staffForm, full_name: v })} />
+              <Field label="البريد الإلكتروني" type="email" value={staffForm.email}
+                change={v => setStaffForm({ ...staffForm, email: v })} />
+              <label>كلمة المرور
+                <div className="password-field">
+                  <input type={showPassword ? 'text' : 'password'}
+                    value={staffForm.password}
+                    onChange={e => setStaffForm({ ...staffForm, password: e.target.value })}
+                    required minLength={8} />
+                  <button type="button" className="icon-btn"
+                    onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? <EyeOff /> : <Eye />}
+                  </button>
+                </div>
               </label>
-            </PanelForm>}
-            <DataTable headers={['المجموعة', 'المدرس', 'الصف', 'القاعة', 'الحالة', ...(admin ? ['الإجراءات'] : [])]}
-              rows={groups.map(g => <>
-                <td>{g.group_name}</td><td>{g.teachers?.full_name || '—'}</td>
-                <td>{g.grade || '—'}</td><td>{g.room || '—'}</td>
-                <td>{g.active ? 'نشطة' : 'متوقفة'}</td>
-                {admin && <td>
-                  <button className="text-btn"
-                    onClick={() => beginEdit(g, ['group_name', 'grade', 'room', 'teacher_id'])}>تعديل</button>
-                  <button className="text-btn"
-                    onClick={() => toggleRow('teaching_groups', g, loadGroups)}>
-                    {g.active ? 'إيقاف' : 'تفعيل'}</button>
-                  <button className="text-btn"
-                    onClick={() => deleteRow('teaching_groups', g, 'المجموعة ' + g.group_name, loadGroups)}>حذف</button>
-                </td>}
-              </>)} />
-          </>}
+              <button className="primary" disabled={busy}>إنشاء الحساب</button>
+            </form>
+          </div>
+          <h2>حسابات الاستقبال</h2>
+          <DataTable headers={['الاسم', 'الدور', 'الحالة', 'الإجراء']}
+            rows={staff.map(m => <>
+              <td>{m.full_name}</td><td>استقبال</td>
+              <td>{m.active ? 'مفعّل' : 'متوقف'}</td>
+              <td><button className="text-btn" onClick={() => setReceptionActive(m, !m.active)}>
+                {m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button></td>
+            </>)} />
+        </>}
 
-          {page === 'schedules' && <>
-            <Head title="الجداول والحصص" sub="مواعيد المجموعات الأسبوعية" refresh={loadSchedules} />
-            {admin && <button className="primary"
-              onClick={() => beginAdd(emptySchedule)}>＋ إضافة موعد</button>}
-            {form && page === 'schedules' && <PanelForm title="موعد جديد"
-              onSubmit={e => saveEntity(e, 'schedules',
-                ['group_id', 'day_of_week', 'starts_at', 'ends_at'], 'الموعد')}
-              busy={busy} cancel={() => setForm(null)}>
-              <label>المجموعة
-                <select required value={form.group_id}
-                  onChange={e => setForm({ ...form, group_id: e.target.value })}>
-                  <option value="">اختر مجموعة</option>
-                  {groups.filter(g => g.active).map(g =>
-                    <option key={g.id} value={g.id}>{g.group_name}</option>)}
-                </select>
-              </label>
-              <label>اليوم
-                <select value={form.day_of_week}
-                  onChange={e => setForm({ ...form, day_of_week: e.target.value })}>
-                  {['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
-                    .map((d, i) => <option key={i} value={i}>{d}</option>)}
-                </select>
-              </label>
-              <Field label="من" type="time" value={form.starts_at}
-                change={v => setForm({ ...form, starts_at: v })} />
-              <Field label="إلى" type="time" value={form.ends_at}
-                change={v => setForm({ ...form, ends_at: v })} />
-            </PanelForm>}
-            <DataTable headers={['المجموعة', 'اليوم', 'من', 'إلى', ...(admin ? ['الإجراءات'] : [])]}
-              rows={schedules.map(s => <>
-                <td>{s.teaching_groups?.group_name || '—'}</td>
-                <td>{['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][s.day_of_week] || '—'}</td>
-                <td>{String(s.starts_at || '').slice(0, 5)}</td>
-                <td>{String(s.ends_at || '').slice(0, 5)}</td>
-                {admin && <td><button className="text-btn"
-                  onClick={() => deleteRow('schedules', s, 'الموعد', loadSchedules)}>حذف</button></td>}
-              </>)} />
-          </>}
+        {page === 'finance' && admin && <>
+          <Head title="الحسابات والمدفوعات" sub="تسجيل المقبوضات ومراجعة السجلات" refresh={loadFinance} />
+          <div className="panel">
+            <h2>تسجيل دفعة نقدية</h2>
+            <form onSubmit={addPayment} style={{ display: 'grid', gap: 12 }}>
+              <label>الطالب<select required value={paymentForm.student_id}
+                onChange={e => setPaymentForm({ ...paymentForm, student_id: e.target.value })}>
+                <option value="">اختر الطالب</option>
+                {students.map(s => <option key={s.id} value={s.id}>{s.full_name} - {s.student_code}</option>)}
+              </select></label>
+              <Field label="المبلغ بالجنيه" type="number" value={paymentForm.amount}
+                change={v => setPaymentForm({ ...paymentForm, amount: v })} />
+              <Field label="ملاحظات" value={paymentForm.notes}
+                change={v => setPaymentForm({ ...paymentForm, notes: v })} />
+              <button className="primary" disabled={busy}>تسجيل الدفعة</button>
+            </form>
+          </div>
+          <h2>المدفوعات المسجلة</h2>
+          <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
+            rows={payments.map(p => <>
+              <td>{p.students?.full_name || '—'}</td>
+              <td>{Number(p.amount).toFixed(2)} ج</td>
+              <td>{dateText(p.paid_at)}</td><td>{p.notes || '—'}</td>
+            </>)} />
+          <h2>المستحقات</h2>
+          <DataTable headers={['الطالب', 'نوع المستحق', 'المبلغ', 'تاريخ الاستحقاق', 'الحالة']}
+            rows={charges.map(c => <>
+              <td>{c.students?.full_name || '—'}</td><td>{c.charge_type || '—'}</td>
+              <td>{Number(c.amount).toFixed(2)} ج</td><td>{c.due_date || '—'}</td><td>{c.status || '—'}</td>
+            </>)} />
+          <p className="muted">هذه الشاشة تعرض المستحقات وتسجل المدفوعات فقط؛ لا تنشئ رسومًا تلقائيًا ولا توزع الدفعات بعد.</p>
+        </>}
+      </div>
+    </main>
+  </div>;
+}
 
-          {page === 'finance' && admin && <>
-            <Head title="الحسابات والمدفوعات"
-              sub="تسجيل المقبوضات ومراجعة السجلات" refresh={loadFinance} />
-            <div className="panel">
-              <h2>تسجيل دفعة نقدية</h2>
-              <form onSubmit={addPayment} style={{ display: 'grid', gap: 12 }}>
-                <label>الطالب
-                  <select required value={paymentForm.student_id}
-                    onChange={e => setPaymentForm({ ...paymentForm, student_id: e.target.value })}>
-                    <option value="">اختر الطالب</option>
-                    {students.map(s => <option key={s.id} value={s.id}>
-                      {s.full_name} - {s.student_code}
-                    </option>)}
-                  </select>
-                </label>
-                <Field label="المبلغ بالجنيه" type="number"
-                  value={paymentForm.amount}
-                  change={v => setPaymentForm({ ...paymentForm, amount: v })} />
-                <Field label="ملاحظات" value={paymentForm.notes}
-                  change={v => setPaymentForm({ ...paymentForm, notes: v })} />
-                <button className="primary" disabled={busy}>تسجيل الدفعة</button>
-              </form>
-            </div>
-            <h2>المدفوعات المسجلة</h2>
-            <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
-              rows={payments.map(p => <>
-                <td>{p.students?.full_name || '—'}</td>
-                <td>{Number(p.amount).toFixed(2)} ج</td>
-                <td>{p.paid_at ? new Date(p.paid_at).toLocaleString('ar-EG') : '—'}</td>
-                <td>{p.notes || '—'}</td>
-              </>)} />
-            <h2>المستحقات</h2>
-            <DataTable headers={['الطالب', 'نوع المستحق', 'المبلغ', 'تاريخ الاستحقاق', 'الحالة']}
-              rows={charges.map(c => <>
-                <td>{c.students?.full_name || '—'}</td>
-                <td>{c.charge_type || '—'}</td>
-                <td>{Number(c.amount).toFixed(2)} ج</td>
-                <td>{c.due_date || '—'}</td>
-                <td>{c.status || '—'}</td>
-              </>)} />
-            <p className="muted">
-              هذه الشاشة تعرض المستحقات الموجودة وتسجل المدفوعات فقط؛
-              لا تنشئ رسومًا تلقائيًا ولا توزع الدفعات على المستحقات بعد.
-            </p>
-          </>}
-
-          {page === 'scan' && <Scanner onScan={processQR} />}
-
-          {page === 'student-qr' && <>
-            <Head title="بطاقة الطالب" sub="رمز QR الخاص بالطالب" />
-            <div className="qr-card">
-              <h2>{selected?.full_name}</h2>
-              <p>{selected?.student_code} · {selected?.grade || '—'}</p>
-              <QRCodeCanvas value={qrData} />
-              <p className="muted">احتفظ بالرمز وأرسله للطالب بطريقة آمنة.</p>
-              <button className="secondary"
-                onClick={() => navigator.clipboard?.writeText(qrData)}>
-                <Copy size={16} /> نسخ الرمز
-              </button>
-              <button className="secondary" onClick={() => setPage('students')}>
-                العودة للطلاب
-              </button>
-            </div>
-          </>}
-        </div>
-      </main>
-    </div>
-  );
+function dateText(value) {
+  return value ? new Date(value).toLocaleString('ar-EG') : '—';
 }
 
 function Head({ title, sub, refresh }) {
   return <div className="section-head">
     <div><h1>{title}</h1><p>{sub}</p></div>
-    {refresh && <button className="secondary" onClick={refresh}>
-      <RefreshCw size={16} /> تحديث
-    </button>}
+    {refresh && <button className="secondary" onClick={refresh}><RefreshCw size={16} /> تحديث</button>}
   </div>;
 }
 
 function Field({ label, value, change, type = 'text' }) {
   return <label>{label}
-    <input type={type} value={value ?? ''}
-      onChange={e => change(e.target.value)} required={label !== 'ملاحظات'} />
+    <input type={type} value={value ?? ''} onChange={e => change(e.target.value)}
+      required={!['ملاحظات', 'المرحلة', 'الصف', 'هاتف الطالب', 'الهاتف'].includes(label)} />
   </label>;
 }
 
 function SearchBox({ query, setQuery }) {
-  return <div className="toolbar">
-    <div className="search">
-      <Search size={18} />
-      <input value={query} onChange={e => setQuery(e.target.value)}
-        placeholder="بحث..." />
-    </div>
-  </div>;
+  return <div className="toolbar"><div className="search">
+    <Search size={18} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="بحث..." />
+  </div></div>;
 }
 
 function PanelForm({ title, onSubmit, children, cancel, busy }) {
@@ -794,15 +992,11 @@ function PanelForm({ title, onSubmit, children, cancel, busy }) {
 }
 
 function DataTable({ headers, rows }) {
-  return <div className="table-wrap">
-    <table>
-      <thead><tr>{headers.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
-      <tbody>
-        {rows.length ? rows.map((r, i) => <tr key={i}>{r}</tr>) :
-          <tr><td colSpan={headers.length} className="empty">لا توجد بيانات لعرضها.</td></tr>}
-      </tbody>
-    </table>
-  </div>;
+  return <div className="table-wrap"><table>
+    <thead><tr>{headers.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+    <tbody>{rows.length ? rows.map((r, i) => <tr key={i}>{r}</tr>) :
+      <tr><td colSpan={headers.length} className="empty">لا توجد بيانات لعرضها.</td></tr>}</tbody>
+  </table></div>;
 }
 
 function Stat({ icon: Icon, title, value, hint }) {
@@ -815,15 +1009,12 @@ function Stat({ icon: Icon, title, value, hint }) {
 function QRCodeCanvas({ value }) {
   const ref = useRef(null);
   useEffect(() => {
-    if (ref.current && value) {
-      QRCode.toCanvas(ref.current, value, { width: 220, margin: 2 }, () => {});
-    }
+    if (ref.current && value) QRCode.toCanvas(ref.current, value, { width: 220, margin: 2 }, () => {});
   }, [value]);
   return <canvas ref={ref} />;
 }
 
-function Scanner({ onScan }) {
-  const [result, setResult] = useState(null);
+function Scanner({ onScan, result, setResult }) {
   const [err, setErr] = useState('');
   const [running, setRunning] = useState(false);
   const scanner = useRef(null);
@@ -844,7 +1035,7 @@ function Scanner({ onScan }) {
           try {
             await instance.stop();
             setRunning(false);
-            setResult(await onScan(token));
+            await onScan(token);
           } catch (e) {
             setErr('تعذر تسجيل الحركة: ' + (e?.message || 'خطأ'));
           } finally {
