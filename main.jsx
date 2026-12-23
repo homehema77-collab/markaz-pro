@@ -844,17 +844,69 @@ function App() {
       return setError('اختر الطالب واكتب مبلغًا صحيحًا.');
     }
     setBusy(true);
-    const { error: e2 } = await supabase.from('student_payments').insert({
+    const { data: payment, error: paymentError } = await supabase.from('student_payments').insert({
       student_id: paymentForm.student_id,
       amount,
       recorded_by: session.user.id,
       notes: paymentForm.notes || null
-    });
+    }).select('id').single();
+    if (paymentError) {
+      setBusy(false);
+      return setError('تعذر تسجيل الدفعة: ' + paymentError.message);
+    }
+
+    // Automatically apply the new payment to the student's oldest outstanding charges first.
+    const { data: outstandingCharges, error: chargesError } = await supabase.from('student_charges')
+      .select('id,amount,due_date,status')
+      .eq('student_id', paymentForm.student_id)
+      .neq('status', 'cancelled')
+      .order('due_date', { ascending: true });
+    if (chargesError) {
+      setBusy(false);
+      setPaymentForm({ student_id: '', amount: '', notes: '' });
+      await loadFinance();
+      return setError('تم تسجيل الدفعة، لكن تعذر تحميل المستحقات لتوزيعها تلقائيًا: ' + chargesError.message);
+    }
+
+    const chargeIds = (outstandingCharges || []).map(ch => ch.id);
+    let remainingPayment = amount;
+    let allocationsToInsert = [];
+    if (chargeIds.length) {
+      const { data: existingAllocations, error: allocationsError } = await supabase.from('payment_allocations')
+        .select('charge_id,amount').in('charge_id', chargeIds);
+      if (allocationsError) {
+        setBusy(false);
+        setPaymentForm({ student_id: '', amount: '', notes: '' });
+        await loadFinance();
+        return setError('تم تسجيل الدفعة، لكن تعذر قراءة التوزيعات الحالية: ' + allocationsError.message);
+      }
+      for (const charge of outstandingCharges || []) {
+        if (remainingPayment <= 0.0001) break;
+        const alreadyPaid = (existingAllocations || [])
+          .filter(a => a.charge_id === charge.id)
+          .reduce((sum, a) => sum + Number(a.amount || 0), 0);
+        const chargeRemaining = Math.max(0, Number(charge.amount || 0) - alreadyPaid);
+        const applied = Math.min(remainingPayment, chargeRemaining);
+        if (applied > 0.0001) {
+          allocationsToInsert.push({ payment_id: payment.id, charge_id: charge.id, amount: applied });
+          remainingPayment -= applied;
+        }
+      }
+    }
+
+    let allocationError = null;
+    if (allocationsToInsert.length) {
+      const { error } = await supabase.from('payment_allocations').insert(allocationsToInsert);
+      allocationError = error;
+    }
     setBusy(false);
-    if (e2) return setError('تعذر تسجيل الدفعة: ' + e2.message);
     setPaymentForm({ student_id: '', amount: '', notes: '' });
-    setNotice('تم تسجيل الدفعة.');
-    loadFinance();
+    await loadFinance();
+    if (allocationError) return setError('تم تسجيل الدفعة، لكن فشل توزيعها تلقائيًا: ' + allocationError.message);
+    const allocated = amount - remainingPayment;
+    setNotice(allocated > 0
+      ? `تم تسجيل الدفعة وتوزيع ${allocated.toFixed(2)} ج تلقائيًا على أقدم المستحقات. المتبقي غير الموزع: ${remainingPayment.toFixed(2)} ج.`
+      : 'تم تسجيل الدفعة. لا توجد مستحقات مفتوحة لتوزيعها عليها، والمبلغ محفوظ كدفعة غير موزعة.');
   }
 
   async function allocatePayment(e) {
