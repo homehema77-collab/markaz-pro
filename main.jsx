@@ -262,6 +262,8 @@ function App() {
     if (!admin) return;
     const schedule = schedules.find(x => x.id === sessionForm.schedule_id);
     if (!schedule || !sessionForm.session_date) return setError('اختر جدول المجموعة وتاريخ الحصة.');
+    const selectedDay = new Date(`${sessionForm.session_date}T12:00:00`).getDay();
+    if (selectedDay !== Number(schedule.day_of_week)) return setError(`تاريخ الحصة لا يطابق يوم الجدول ( ${days[schedule.day_of_week]} ).`);
     const starts = new Date(`${sessionForm.session_date}T${String(schedule.starts_at).slice(0, 8)}`);
     const ends = new Date(`${sessionForm.session_date}T${String(schedule.ends_at).slice(0, 8)}`);
     if (!Number.isFinite(starts.getTime()) || !Number.isFinite(ends.getTime()) || ends <= starts) {
