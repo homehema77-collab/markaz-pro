@@ -74,6 +74,7 @@ function App() {
   const [manualStudentQuery, setManualStudentQuery] = useState('');
   const [manualVisitResult, setManualVisitResult] = useState(null);
   const [showPresentStudents, setShowPresentStudents] = useState(false);
+  const [dashboardDetail, setDashboardDetail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -1042,13 +1043,40 @@ function App() {
             <div className="welcome-icon"><LayoutDashboard size={42} /></div>
           </div>
           <div className="stats">
-            <Stat icon={Users} title="الطلاب" value={students.length} hint="إجمالي الطلاب" />
-            <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="إجمالي المدرسين" />
-            <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="إجمالي المجموعات" />
-            <div onClick={() => setShowPresentStudents(v => !v)} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+            <div onClick={() => setDashboardDetail(v => v === 'students' ? '' : 'students')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+              <Stat icon={Users} title="الطلاب" value={students.length} hint="اضغط لعرض قائمة الطلاب" />
+            </div>
+            <div onClick={() => setDashboardDetail(v => v === 'teachers' ? '' : 'teachers')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+              <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="اضغط لعرض قائمة المدرسين" />
+            </div>
+            <div onClick={() => setDashboardDetail(v => v === 'groups' ? '' : 'groups')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+              <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="اضغط لعرض المجموعات" />
+            </div>
+            <div onClick={() => { setShowPresentStudents(v => !v); setDashboardDetail(''); }} role="button" tabIndex={0} style={{cursor:'pointer'}}>
               <Stat icon={UserCheck} title="داخل السنتر اليوم" value={visits.filter(v => !v.exit_at).length} hint="اضغط لمعرفة الطلاب الموجودين الآن" />
             </div>
           </div>
+          {dashboardDetail === 'students' && <>
+            <h2>قائمة الطلاب</h2>
+            <DataTable headers={['اسم الطالب','الكود','المرحلة','الصف','الحالة']}
+              rows={students.map(st => <>
+                <td>{st.full_name}</td><td>{st.student_code || '—'}</td><td>{st.stage || '—'}</td><td>{st.grade || '—'}</td><td>{st.active ? 'نشط' : 'متوقف'}</td>
+              </>)} />
+          </>}
+          {dashboardDetail === 'teachers' && <>
+            <h2>قائمة المدرسين</h2>
+            <DataTable headers={['اسم المدرس','المادة','الهاتف','الحالة']}
+              rows={teachers.map(t => <>
+                <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}</td><td>{t.active ? 'نشط' : 'متوقف'}</td>
+              </>)} />
+          </>}
+          {dashboardDetail === 'groups' && <>
+            <h2>قائمة المجموعات</h2>
+            <DataTable headers={['اسم المجموعة','الصف','المدرس','القاعة','الحالة']}
+              rows={groups.map(g => <>
+                <td>{g.group_name}</td><td>{g.grade || '—'}</td><td>{g.teachers?.full_name || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
+              </>)} />
+          </>}
           {showPresentStudents && <>
             <h2>الطلاب الموجودون داخل السنتر الآن</h2>
             <DataTable headers={['الطالب','الكود','وقت الدخول','الحالة']}
