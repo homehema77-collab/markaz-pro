@@ -77,6 +77,9 @@ function App() {
   const [dashboardDetail, setDashboardDetail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [bulkRecipients, setBulkRecipients] = useState({});
+  const [bulkQueue, setBulkQueue] = useState([]);
+  const [bulkCurrent, setBulkCurrent] = useState(null);
 
   const admin = profile?.role === 'admin';
   const reception = profile?.role === 'reception';
@@ -592,6 +595,53 @@ function App() {
     else {
       setNotice('تم حذف الطالب.');
       loadStudents();
+    }
+  }
+
+  async function prepareBulkQR(student) {
+    const recipient = bulkRecipients[student.id] || 'guardian';
+    const [{ data: token, error: qrError }, { data: links, error: guardianError }] = await Promise.all([
+      supabase.rpc('issue_student_qr', { p_student_id: student.id }),
+      supabase.from('student_guardians').select('is_primary,guardians(full_name,whatsapp_number)').eq('student_id', student.id)
+    ]);
+    if (qrError) throw qrError;
+    if (guardianError) throw guardianError;
+    const primary = (links || []).find(x => x.is_primary) || (links || [])[0];
+    const number = recipient === 'student' ? student.phone : primary?.guardians?.whatsapp_number;
+    if (!number) throw new Error(`لا يوجد رقم ${recipient === 'student' ? 'الطالب' : 'ولي الأمر'} للطالب ${student.full_name}`);
+    const target = whatsappNumber(number);
+    const message = `بطاقة QR الخاصة بالطالب ${student.full_name}.`;
+    const dataUrl = await QRCode.toDataURL(token, { width: 600, margin: 2 });
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `QR-${student.student_code || student.id}.png`;
+    a.click();
+    window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank');
+    setBulkCurrent({ name: student.full_name, recipient: recipient === 'student' ? 'الطالب' : 'ولي الأمر' });
+  }
+
+  async function startBulkQR() {
+    const chosen = filteredStudents().filter(s => bulkRecipients[s.id + ':selected'] && s.active);
+    if (!chosen.length) return setError('حدد طالبًا واحدًا على الأقل.');
+    const invalid = chosen.find(s => {
+      const recipient = bulkRecipients[s.id] || 'guardian';
+      return recipient === 'student' ? !s.phone : !s._guardianPhone;
+    });
+    setBulkQueue(chosen);
+    setBulkCurrent(null);
+    setNotice(`تم تجهيز قائمة من ${chosen.length} طالب. اضغط تجهيز التالي لكل طالب لإرفاق QR وإرسال الرسالة يدويًا.`);
+    await prepareBulkQR(chosen[0]);
+    setBulkQueue(chosen.slice(1));
+  }
+
+  async function prepareNextBulkQR() {
+    if (!bulkQueue.length) return;
+    const [next, ...rest] = bulkQueue;
+    try {
+      await prepareBulkQR(next);
+      setBulkQueue(rest);
+    } catch (e) {
+      setError('تعذر تجهيز QR: ' + (e?.message || 'خطأ'));
     }
   }
 
@@ -1164,12 +1214,32 @@ function App() {
           </PanelForm>}
 
           <SearchBox query={query} setQuery={setQuery} />
-          <DataTable headers={['الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', ...(admin ? ['الإجراءات'] : [])]}
+          {admin && <div className="panel">
+            <h2>إرسال QR لمجموعة طلاب</h2>
+            <p className="muted">حدد الطلاب واختر لكل طالب هل ترسل البطاقة للطالب أم لولي الأمر.</p>
+            <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+              <button type="button" className="secondary" onClick={() => setBulkRecipients(prev => {
+                const next = {...prev};
+                filteredStudents().filter(s => s.active).forEach(s => { next[s.id + ':selected'] = true; });
+                return next;
+              })}>تحديد الكل</button>
+              <button type="button" className="secondary" onClick={() => setBulkRecipients({})}>إلغاء التحديد</button>
+              <button type="button" className="primary" disabled={busy} onClick={startBulkQR}>إرسال QR للمحددين</button>
+              {bulkCurrent && <span className="muted">آخر تجهيز: {bulkCurrent.name} — {bulkCurrent.recipient}</span>}
+              {bulkQueue.length > 0 && <button type="button" className="secondary" onClick={prepareNextBulkQR}>تجهيز الطالب التالي ({bulkQueue.length})</button>}
+            </div>
+            <p className="muted">واتساب العادي لا يرسل صورًا لمجموعة محادثات تلقائيًا؛ لكل طالب ستُفتح محادثته وتُنزل صورته، وتحتاج إرفاق الصورة والضغط على إرسال. الإرسال الآلي الكامل يتطلب WhatsApp Business API.</p>
+          </div>}
+          <DataTable headers={[...(admin ? ['تحديد'] : []), 'الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', ...(admin ? ['مستلم QR', 'الإجراءات'] : [])]}
             rows={filteredStudents().map(s => <>
+              {admin && <td><input type="checkbox" checked={!!bulkRecipients[s.id + ':selected']} disabled={!s.active} onChange={e => setBulkRecipients(prev => ({...prev,[s.id + ':selected']:e.target.checked}))} /></td>}
               <td>{s.student_code}</td><td>{s.full_name}</td><td>{s.stage || '—'}</td>
               <td>{s.grade || '—'}</td><td>{s.phone || '—'}</td>
               <td>{s.active ? 'نشط' : 'متوقف'}</td>
               <td><button className="text-btn" disabled={!s.active || !admin} onClick={() => issueQR(s)}>إصدار QR</button></td>
+              {admin && <td><select value={bulkRecipients[s.id] || 'guardian'} onChange={e => setBulkRecipients(prev => ({...prev,[s.id]:e.target.value}))}>
+                <option value="guardian">ولي الأمر</option><option value="student">الطالب</option>
+              </select></td>}
               {admin && <td>
                 <button className="text-btn" onClick={() => beginEdit(s, ['student_code', 'full_name', 'stage', 'grade', 'phone'])}>تعديل</button>
                 <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>{s.active ? 'إيقاف' : 'تفعيل'}</button>
