@@ -757,8 +757,20 @@ function App() {
       }
     });
     setBusy(false);
-    if (e2) return setError('تعذر إنشاء الحساب: ' + e2.message);
-    if (data?.error) return setError(data.error);
+    if (e2) {
+      let details = e2.message || 'خطأ غير معروف';
+      try {
+        const response = e2.context;
+        if (response && typeof response.clone === 'function') {
+          const bodyText = await response.clone().text();
+          if (bodyText) details += ' — ' + bodyText.slice(0, 700);
+        } else if (response) {
+          details += ' — ' + JSON.stringify(response).slice(0, 700);
+        }
+      } catch (_) {}
+      return setError('تعذر إنشاء الحساب: ' + details);
+    }
+    if (data?.error) return setError('تعذر إنشاء الحساب: ' + (typeof data.error === 'string' ? data.error : JSON.stringify(data.error)));
     setStaffForm({ full_name: '', email: '', password: '' });
     setNotice('تم إنشاء حساب موظفة الاستقبال.');
     loadStaff();
