@@ -53,6 +53,8 @@ function App() {
   const [paymentAllocations, setPaymentAllocations] = useState([]);
   const [allocationForm, setAllocationForm] = useState({ payment_id: '', charge_id: '', amount: '' });
   const [visits, setVisits] = useState([]);
+  const [visitsFrom, setVisitsFrom] = useState('');
+  const [visitsTo, setVisitsTo] = useState('');
   const [reportAttendance, setReportAttendance] = useState([]);
   const [staff, setStaff] = useState([]);
   const [query, setQuery] = useState('');
@@ -381,9 +383,17 @@ function App() {
   async function loadVisits(show = true) {
     if (!admin) return;
     if (show) setBusy(true);
-    const { data, error: e } = await supabase.from('visits')
+    let visitsQuery = supabase.from('visits')
       .select('id,student_id,entry_at,exit_at,entry_staff,exit_staff,students(full_name,student_code)')
-      .order('entry_at', { ascending: false }).limit(500);
+      .order('entry_at', { ascending: false });
+    if (visitsFrom) visitsQuery = visitsQuery.gte('entry_at', new Date(visitsFrom + 'T00:00:00').toISOString());
+    if (visitsTo) {
+      const endDate = new Date(visitsTo + 'T00:00:00');
+      endDate.setDate(endDate.getDate() + 1);
+      visitsQuery = visitsQuery.lt('entry_at', endDate.toISOString());
+    }
+    if (!visitsFrom && !visitsTo) visitsQuery = visitsQuery.limit(500);
+    const { data, error: e } = await visitsQuery;
     if (e) {
       setError('تعذر تحميل سجل الزيارات: ' + e.message);
     } else {
@@ -408,6 +418,32 @@ function App() {
       })));
     }
     if (show) setBusy(false);
+  }
+
+  function exportVisitReport() {
+    const rows = visits.filter(v =>
+      (!query || (v.students?.full_name || '').includes(query) || (v.students?.student_code || '').includes(query))
+    );
+    const reportRows = rows.map(v => ({
+      'اسم الطالب': v.students?.full_name || '',
+      'كود الطالب': v.students?.student_code || '',
+      'وقت الدخول': v.entry_at || '',
+      'موظف الدخول': v.entry_staff_name || '',
+      'وقت الخروج': v.exit_at || '',
+      'موظف الخروج': v.exit_staff_name || '',
+      'الحالة': v.exit_at ? 'غادر' : 'داخل السنتر'
+    }));
+    const wb = XLSX.utils.book_new();
+    const summary = [{
+      'من تاريخ': visitsFrom || 'آخر 500 زيارة',
+      'إلى تاريخ': visitsTo || '—',
+      'عدد مرات الدخول': rows.length,
+      'ما زالوا داخل السنتر': rows.filter(v => !v.exit_at).length,
+      'غادروا السنتر': rows.filter(v => !!v.exit_at).length
+    }];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'ملخص اليوم');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportRows), 'تفاصيل الزيارات');
+    XLSX.writeFile(wb, `تقرير-زيارات-السنتر-${visitsFrom || 'الأحدث'}-${visitsTo || visitsFrom || 'الآن'}.xlsx`);
   }
 
   async function loadStaff() {
@@ -1205,10 +1241,17 @@ function App() {
         </>}
 
         {page === 'visits' && admin && <>
-          <Head title="سجل الزيارات" sub="متابعة دخول وخروج الطلاب" refresh={loadVisits} />
+          <Head title="سجل الزيارات" sub="ابحث بالتاريخ واعرف عدد مرات الدخول وحمّل التقرير" refresh={loadVisits} />
+          <div className="panel" style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'end'}}>
+            <label>من تاريخ<input type="date" value={visitsFrom} onChange={e=>setVisitsFrom(e.target.value)} /></label>
+            <label>إلى تاريخ<input type="date" value={visitsTo} onChange={e=>setVisitsTo(e.target.value)} /></label>
+            <button className="primary" onClick={()=>loadVisits()}>عرض التقرير</button>
+            <button className="secondary" onClick={()=>{setVisitsFrom('');setVisitsTo('');setQuery('');setTimeout(()=>loadVisits(),0);}}>مسح التصفية</button>
+            <button className="secondary" onClick={exportVisitReport}><Download size={16}/> تحميل Excel</button>
+          </div>
           <div className="stats">
-            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من آخر 500 زيارة" />
-            <Stat icon={History} title="سجلات الزيارات" value={visits.length} hint="آخر 500 زيارة" />
+            <Stat icon={UserCheck} title="ما زالوا داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="ضمن النتائج المعروضة" />
+            <Stat icon={History} title="عدد مرات الدخول" value={visits.length} hint={visitsFrom || visitsTo ? 'حسب الفترة المحددة' : 'آخر 500 زيارة'} />
           </div>
           <SearchBox query={query} setQuery={setQuery} />
           <DataTable headers={['الطالب', 'الكود', 'وقت الدخول', 'موظف الدخول', 'وقت الخروج', 'موظف الخروج', 'الحالة']}
