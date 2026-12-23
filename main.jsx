@@ -56,6 +56,7 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [qrData, setQrData] = useState('');
   const [paymentForm, setPaymentForm] = useState({ student_id: '', amount: '', notes: '' });
+  const [chargeForm, setChargeForm] = useState({ student_id: '', charge_type: 'اشتراك شهري', amount: '', due_date: new Date().toISOString().slice(0, 10), status: 'unpaid' });
   const [staffForm, setStaffForm] = useState({ full_name: '', email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [importPreview, setImportPreview] = useState([]);
@@ -470,6 +471,28 @@ function App() {
     if (!data?.success) throw new Error(data?.message || 'تعذر تسجيل الحركة.');
     setScanResult(data);
     return data;
+  }
+
+  async function addCharge(e) {
+    e.preventDefault();
+    if (!admin) return;
+    const amount = Number(chargeForm.amount);
+    if (!chargeForm.student_id || !chargeForm.charge_type.trim() || !Number.isFinite(amount) || amount <= 0 || !chargeForm.due_date) {
+      return setError('أكمل بيانات المستحق بمبلغ صحيح وتاريخ استحقاق.');
+    }
+    setBusy(true);
+    const { error: e2 } = await supabase.from('student_charges').insert({
+      student_id: chargeForm.student_id,
+      charge_type: chargeForm.charge_type.trim(),
+      amount,
+      due_date: chargeForm.due_date,
+      status: chargeForm.status
+    });
+    setBusy(false);
+    if (e2) return setError('تعذر إضافة المستحق: ' + e2.message);
+    setChargeForm({ student_id: '', charge_type: 'اشتراك شهري', amount: '', due_date: new Date().toISOString().slice(0, 10), status: 'unpaid' });
+    setNotice('تم تسجيل المستحق على الطالب.');
+    await loadFinance();
   }
 
   async function addPayment(e) {
@@ -996,6 +1019,29 @@ function App() {
 
         {page === 'finance' && admin && <>
           <Head title="الحسابات والمدفوعات" sub="تسجيل المقبوضات ومراجعة السجلات" refresh={loadFinance} />
+          <div className="panel">
+            <h2>إضافة مستحق على طالب</h2>
+            <form onSubmit={addCharge} style={{ display: 'grid', gap: 12 }}>
+              <label>الطالب
+                <select required value={chargeForm.student_id} onChange={e => setChargeForm({ ...chargeForm, student_id: e.target.value })}>
+                  <option value="">اختر الطالب</option>
+                  {students.map(s => <option key={s.id} value={s.id}>{s.full_name} - {s.student_code}</option>)}
+                </select>
+              </label>
+              <Field label="نوع المستحق" value={chargeForm.charge_type} change={v => setChargeForm({ ...chargeForm, charge_type: v })} />
+              <Field label="المبلغ بالجنيه" type="number" value={chargeForm.amount} change={v => setChargeForm({ ...chargeForm, amount: v })} />
+              <Field label="تاريخ الاستحقاق" type="date" value={chargeForm.due_date} change={v => setChargeForm({ ...chargeForm, due_date: v })} />
+              <label>الحالة
+                <select value={chargeForm.status} onChange={e => setChargeForm({ ...chargeForm, status: e.target.value })}>
+                  <option value="unpaid">غير مدفوع</option>
+                  <option value="paid">مدفوع</option>
+                  <option value="partial">مدفوع جزئياً</option>
+                  <option value="cancelled">ملغي</option>
+                </select>
+              </label>
+              <button className="primary" disabled={busy}>إضافة المستحق</button>
+            </form>
+          </div>
           <div className="panel">
             <h2>تسجيل دفعة نقدية</h2>
             <form onSubmit={addPayment} style={{ display: 'grid', gap: 12 }}>
