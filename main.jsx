@@ -624,21 +624,12 @@ function App() {
     const target = whatsappNumber(number);
     if (!target) return setError('رقم الهاتف غير صالح.');
     const message = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}.`;
+    const chat = window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank');
     try {
-      const dataUrl = await QRCode.toDataURL(qrData, { width: 600, margin: 2 });
-      const blob = await (await fetch(dataUrl)).blob();
-      const file = new File([blob], `QR-${selected?.student_code || 'student'}.png`, { type: 'image/png' });
-      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
-        await navigator.share({ files: [file], title: 'بطاقة QR للطالب', text: message });
-        setNotice(`اختر واتساب ثم ${recipient} لإرسال الرسالة وصورة QR معًا.`);
-      } else {
-        await downloadQR();
-        window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-        setNotice(`واتساب مفتوح مع ${recipient}. أرفق صورة QR التي تم تنزيلها ثم أرسلها.`);
-      }
+      await downloadQR();
+      setNotice(`تم فتح محادثة واتساب مباشرة مع ${recipient} وتنزيل صورة QR. أرفق الصورة في المحادثة واضغط إرسال.`);
     } catch (e) {
-      if (e?.name === 'AbortError') return;
-      setError('تعذر مشاركة QR: ' + (e?.message || 'خطأ غير معروف'));
+      setError('تم فتح واتساب، لكن تعذر تنزيل صورة QR: ' + (e?.message || 'خطأ'));
     }
   }
 
