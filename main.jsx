@@ -775,9 +775,9 @@ function App() {
             busy={busy} cancel={() => setForm(null)}>
             <Field label="كود الطالب" value={studentForm.student_code} change={v => setStudentForm({ ...studentForm, student_code: v })} />
             <Field label="اسم الطالب" value={studentForm.full_name} change={v => setStudentForm({ ...studentForm, full_name: v })} />
-            <Field label="المرحلة" value={studentForm.stage} change={v => setStudentForm({ ...studentForm, stage: v })} />
-            <Field label="الصف" value={studentForm.grade} change={v => setStudentForm({ ...studentForm, grade: v })} />
-            <Field label="هاتف الطالب" value={studentForm.phone} change={v => setStudentForm({ ...studentForm, phone: v })} />
+            <Field label="المرحلة" value={studentForm.stage} change={v => setStudentForm({ ...studentForm, stage: v })} required={false} />
+            <Field label="الصف" value={studentForm.grade} change={v => setStudentForm({ ...studentForm, grade: v })} required={false} />
+            <Field label="هاتف الطالب" value={studentForm.phone} change={v => setStudentForm({ ...studentForm, phone: v })} required={false} />
             <Field label="اسم ولي الأمر" value={studentForm.guardian_name} change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
             <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp} change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
           </PanelForm>}
@@ -819,9 +819,9 @@ function App() {
             }} busy={busy} cancel={() => { setEditing(null); setForm(null); }}>
             <Field label="الكود" value={form.student_code} change={v => setForm({ ...form, student_code: v })} />
             <Field label="الاسم" value={form.full_name} change={v => setForm({ ...form, full_name: v })} />
-            <Field label="المرحلة" value={form.stage} change={v => setForm({ ...form, stage: v })} />
-            <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} />
-            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} />
+            <Field label="المرحلة" value={form.stage} change={v => setForm({ ...form, stage: v })} required={false} />
+            <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} required={false} />
+            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} required={false} />
           </PanelForm>}
 
           <SearchBox query={query} setQuery={setQuery} />
@@ -877,7 +877,7 @@ function App() {
             busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
             <Field label="اسم المدرس" value={form.full_name} change={v => setForm({ ...form, full_name: v })} />
             <Field label="المادة" value={form.subject} change={v => setForm({ ...form, subject: v })} />
-            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} />
+            <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} required={false} />
           </PanelForm>}
           <DataTable headers={['الاسم', 'المادة', 'الهاتف', 'الحالة', 'الإجراءات']}
             rows={teachers.map(t => <>
@@ -899,7 +899,7 @@ function App() {
             busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
             <Field label="اسم المجموعة" value={form.group_name} change={v => setForm({ ...form, group_name: v })} />
             <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} />
-            <Field label="القاعة" value={form.room} change={v => setForm({ ...form, room: v })} />
+            <Field label="القاعة" value={form.room} change={v => setForm({ ...form, room: v })} required={false} />
             <label>المدرس
               <select value={form.teacher_id || ''} onChange={e => setForm({ ...form, teacher_id: e.target.value })}>
                 <option value="">بدون مدرس</option>
@@ -1052,7 +1052,7 @@ function App() {
                 </select>
               </label>
               <Field label="المبلغ بالجنيه" type="number" value={paymentForm.amount} change={v => setPaymentForm({ ...paymentForm, amount: v })} />
-              <Field label="ملاحظات" value={paymentForm.notes} change={v => setPaymentForm({ ...paymentForm, notes: v })} />
+              <Field label="ملاحظات" value={paymentForm.notes} change={v => setPaymentForm({ ...paymentForm, notes: v })} required={false} />
               <button className="primary" disabled={busy}>تسجيل الدفعة</button>
             </form>
           </div>
@@ -1086,10 +1086,9 @@ function Head({ title, sub, refresh }) {
   </div>;
 }
 
-function Field({ label, value, change, type = 'text' }) {
+function Field({ label, value, change, type = 'text', required = true }) {
   return <label>{label}
-    <input type={type} value={value ?? ''} onChange={e => change(e.target.value)}
-      required={!['ملاحظات', 'المرحلة', 'الصف', 'هاتف الطالب', 'الهاتف'].includes(label)} />
+    <input type={type} value={value ?? ''} onChange={e => change(e.target.value)} required={required} />
   </label>;
 }
 
