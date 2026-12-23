@@ -71,6 +71,8 @@ function App() {
   const [importPreview, setImportPreview] = useState([]);
   const [importErrors, setImportErrors] = useState([]);
   const [scanResult, setScanResult] = useState(null);
+  const [manualStudentQuery, setManualStudentQuery] = useState('');
+  const [manualVisitResult, setManualVisitResult] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -621,13 +623,22 @@ function App() {
     if (!qrData || !number) return setError('رقم الهاتف غير مسجل.');
     const target = whatsappNumber(number);
     if (!target) return setError('رقم الهاتف غير صالح.');
-    const message = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}. أرفق صورة QR التي تم تنزيلها.`;
+    const message = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}.`;
     try {
-      await downloadQR();
-      window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-      setNotice(`تم فتح محادثة واتساب مع ${recipient}. أرفق صورة QR التي تم تنزيلها ثم اضغط إرسال.`);
+      const dataUrl = await QRCode.toDataURL(qrData, { width: 600, margin: 2 });
+      const blob = await (await fetch(dataUrl)).blob();
+      const file = new File([blob], `QR-${selected?.student_code || 'student'}.png`, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+        await navigator.share({ files: [file], title: 'بطاقة QR للطالب', text: message });
+        setNotice(`اختر واتساب ثم ${recipient} لإرسال الرسالة وصورة QR معًا.`);
+      } else {
+        await downloadQR();
+        window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+        setNotice(`واتساب مفتوح مع ${recipient}. أرفق صورة QR التي تم تنزيلها ثم أرسلها.`);
+      }
     } catch (e) {
-      setError('تعذر فتح واتساب: ' + e.message);
+      if (e?.name === 'AbortError') return;
+      setError('تعذر مشاركة QR: ' + (e?.message || 'خطأ غير معروف'));
     }
   }
 
@@ -661,6 +672,17 @@ function App() {
       await downloadQR();
       window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
     }
+  }
+
+  async function manualStudentVisit(student) {
+    if (!admin && !reception) return;
+    setBusy(true);
+    const { data, error: e } = await supabase.rpc('manual_student_visit', { p_student_id: student.id });
+    setBusy(false);
+    if (e) return setError('تعذر تسجيل الحركة اليدوية: ' + e.message);
+    if (!data?.success) return setError(data?.message || 'تعذر تسجيل الحركة.');
+    setManualVisitResult(data);
+    setNotice(`تم تسجيل ${data.event === 'entry' ? 'دخول' : 'خروج'} الطالب ${data.student_name} يدويًا.`);
   }
 
   async function processQR(token) {
@@ -1276,7 +1298,24 @@ function App() {
               <td>{dateText(s.starts_at)}</td><td>{dateText(s.ends_at)}</td><td>{s.status || '—'}</td>
             </>)} />
         </>}
-        {page === 'scan' && <Scanner onScan={processQR} result={scanResult} setResult={setScanResult} />}
+        {page === 'scan' && <>
+          {(admin || reception) && <div className="panel">
+            <h2>تسجيل حضور يدوي بدون QR</h2>
+            <p className="muted">ابحث عن الطالب واضغط تسجيل الحركة. الزر يتبدل تلقائيًا بين الدخول والخروج حسب آخر زيارة مفتوحة.</p>
+            <SearchBox query={manualStudentQuery} setQuery={setManualStudentQuery} />
+            <DataTable headers={['الطالب','الكود','الإجراء']}
+              rows={students.filter(st => st.active && (!manualStudentQuery ||
+                (st.full_name || '').includes(manualStudentQuery) ||
+                (st.student_code || '').includes(manualStudentQuery))).slice(0,30).map(st => <>
+                <td>{st.full_name}</td><td>{st.student_code || '—'}</td>
+                <td><Action label="تسجيل دخول / خروج" onClick={() => {
+                  if (window.confirm(`تسجيل حركة للطالب ${st.full_name}؟ إذا كان داخل السنتر فسيتم تسجيل خروجه.`)) manualStudentVisit(st);
+                }} /></td>
+              </>)} />
+            {manualVisitResult && <div className="alert info">تم تسجيل {manualVisitResult.event === 'entry' ? 'دخول' : 'خروج'}: {manualVisitResult.student_name}</div>}
+          </div>}
+          <Scanner onScan={processQR} result={scanResult} setResult={setScanResult} />
+        </>}
 
         {page === 'student-qr' && admin && <>
           <Head title="بطاقة الطالب" sub="رمز QR الخاص بالطالب" />
