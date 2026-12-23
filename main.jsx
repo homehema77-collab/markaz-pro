@@ -1599,6 +1599,13 @@ function App() {
         {page === 'finance' && admin && <>
           <Head title="الحسابات والمدفوعات" sub="تسجيل المقبوضات ومراجعة السجلات" refresh={loadFinance} />
           <div className="panel">
+            <h2>إنشاء الاشتراكات الشهرية</h2>
+            <p className="muted">يُستخدم مبلغ الاشتراك المحدد في ملف كل طالب. يمكنك إنشاء شهر أو عدة شهور مقدمًا، مع تخطي الشهور المسجلة بالفعل.</p>
+            <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'end',marginBottom:16}}>
+              <label>شهر البداية<input type="month" value={billingMonth} onChange={e=>setBillingMonth(e.target.value)} /></label>
+              <label>عدد الشهور مقدمًا<input type="number" min="1" max="24" value={billingCount} onChange={e=>setBillingCount(e.target.value)} /></label>
+              <button type="button" className="primary" disabled={busy} onClick={generateMonthlyCharges}>إنشاء المستحقات</button>
+            </div>
             <h2>إضافة مستحق على طالب</h2>
             <form onSubmit={addCharge} style={{ display: 'grid', gap: 12 }}>
               <label>الطالب
@@ -1665,23 +1672,23 @@ function App() {
             <Stat icon={Wallet} title="دفعات غير موزعة" value={payments.reduce((sum,p) => sum + Math.max(0,Number(p.amount || 0) - paymentAllocations.filter(a => a.payment_id === p.id).reduce((s,a) => s + Number(a.amount || 0),0)),0).toFixed(2) + ' ج'} hint="رصيد لم يخصص لمستحق" />
           </div>
           <h2>المدفوعات المسجلة</h2>
-          <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
+          <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات', 'الإجراءات']}
             rows={payments.map(p => <>
               <td>{p.students?.full_name || '—'}</td><td>{Number(p.amount).toFixed(2)} ج</td>
-              <td>{dateText(p.paid_at)}</td><td>{p.notes || '—'}</td>
+              <td>{dateText(p.paid_at)}</td><td>{p.notes || '—'}</td><td><Action label="تعديل" onClick={() => editPayment(p)} /><Action label="حذف" danger onClick={() => deletePayment(p)} /></td>
             </>)} />
           <h2>المستحقات</h2>
-          <DataTable headers={['الطالب', 'نوع المستحق', 'قيمة المستحق', 'المسدد', 'المتبقي', 'تاريخ الاستحقاق', 'الحالة']}
+          <DataTable headers={['الطالب', 'الشهر / النوع', 'قيمة المستحق', 'المسدد', 'المتبقي', 'تاريخ الاستحقاق', 'الحالة', 'الإجراءات']}
             rows={charges.map(ch => {
               const paid = paymentAllocations.filter(a => a.charge_id === ch.id).reduce((s,a) => s + Number(a.amount),0);
               const remaining = Math.max(0, Number(ch.amount) - paid);
               return <>
-                <td>{ch.students?.full_name || '—'}</td><td>{ch.charge_type || '—'}</td>
+                <td>{ch.students?.full_name || '—'}</td><td>{ch.billing_month ? ch.billing_month.slice(0,7) : (ch.charge_type || '—')}</td>
                 <td>{Number(ch.amount).toFixed(2)} ج</td><td>{paid.toFixed(2)} ج</td><td>{remaining.toFixed(2)} ج</td>
-                <td>{ch.due_date || '—'}</td><td>{remaining <= 0.0001 ? 'مدفوع' : paid > 0 ? 'مدفوع جزئياً' : ch.status || 'غير مدفوع'}</td>
+                <td>{ch.due_date || '—'}</td><td>{remaining <= 0.0001 ? 'مدفوع' : paid > 0 ? 'مدفوع جزئياً' : ch.status || 'غير مدفوع'}</td><td><Action label="تعديل" onClick={() => editCharge(ch)} /><Action label="حذف" danger onClick={() => deleteCharge(ch)} /></td>
               </>;
             })} />
-          <p className="muted">يتم تحديث المتبقي بناءً على التوزيعات المسجلة. لا يتم إنشاء رسوم شهرية تلقائيًا في هذه النسخة.</p>
+          <p className="muted">يتم تحديث المتبقي بناءً على التوزيعات المسجلة. تُنشأ الاشتراكات الشهرية من القسم أعلاه، وتظهر حالة كل شهر حسب الدفعات الموزعة عليه.</p>
         </>}
       </div>
     </main>
