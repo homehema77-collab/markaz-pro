@@ -214,8 +214,23 @@ function App() {
     const { data, error: e } = await supabase.from('visits')
       .select('id,student_id,entry_at,exit_at,entry_staff,exit_staff,students(full_name,student_code)')
       .order('entry_at', { ascending: false }).limit(500);
-    if (e) setError('تعذر تحميل سجل الزيارات: ' + e.message);
-    else setVisits(data || []);
+    if (e) {
+      setError('تعذر تحميل سجل الزيارات: ' + e.message);
+    } else {
+      const staffIds = [...new Set((data || []).flatMap(v => [v.entry_staff, v.exit_staff]).filter(Boolean))];
+      let staffNames = {};
+      if (staffIds.length) {
+        const { data: staffRows, error: staffError } = await supabase
+          .from('staff_profiles').select('user_id,full_name').in('user_id', staffIds);
+        if (staffError) setError('تعذر تحميل أسماء الموظفين: ' + staffError.message);
+        else staffNames = Object.fromEntries((staffRows || []).map(member => [member.user_id, member.full_name]));
+      }
+      setVisits((data || []).map(v => ({
+        ...v,
+        entry_staff_name: staffNames[v.entry_staff] || '—',
+        exit_staff_name: staffNames[v.exit_staff] || '—'
+      })));
+    }
     if (show) setBusy(false);
   }
 
@@ -424,6 +439,7 @@ function App() {
     const { error: e2 } = await supabase.from('student_payments').insert({
       student_id: paymentForm.student_id,
       amount,
+      recorded_by: session.user.id,
       notes: paymentForm.notes || null
     });
     setBusy(false);
@@ -864,17 +880,17 @@ function App() {
             <Stat icon={History} title="سجلات الزيارات" value={visits.length} hint="آخر 500 زيارة" />
           </div>
           <SearchBox query={query} setQuery={setQuery} />
-          <DataTable headers={['الطالب', 'الكود', 'وقت الدخول', 'وقت الخروج', 'الحالة']}
+          <DataTable headers={['الطالب', 'الكود', 'وقت الدخول', 'موظف الدخول', 'وقت الخروج', 'موظف الخروج', 'الحالة']}
             rows={visits.filter(v =>
               (v.students?.full_name || '').includes(query) ||
               (v.students?.student_code || '').includes(query)
             ).map(v => <>
               <td>{v.students?.full_name || '—'}</td>
               <td>{v.students?.student_code || '—'}</td>
-              <td>{dateText(v.entry_at)}</td><td>{dateText(v.exit_at)}</td>
+              <td>{dateText(v.entry_at)}</td><td>{v.entry_staff_name || '—'}</td>
+              <td>{dateText(v.exit_at)}</td><td>{v.exit_staff_name || '—'}</td>
               <td>{v.exit_at ? 'غادر' : 'داخل السنتر'}</td>
             </>)} />
-          <p className="muted">أسماء الموظفين غير معروضة في هذه النسخة.</p>
         </>}
 
         {page === 'staff' && admin && <>
