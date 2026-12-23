@@ -790,6 +790,35 @@ function App() {
     await loadStaff();
   }
 
+  async function updateReceptionEmail(member) {
+    const email = window.prompt('اكتب البريد الإلكتروني الجديد:', '');
+    if (email === null) return;
+    if (!email.trim()) return setError('اكتب بريدًا إلكترونيًا صحيحًا.');
+    setBusy(true);
+    const { data, error: e } = await supabase.functions.invoke('manage-reception-users', {
+      body: { action: 'update_email', user_id: member.user_id, email: email.trim() }
+    });
+    setBusy(false);
+    if (e) return setError('تعذر تعديل البريد: ' + e.message);
+    if (data?.error) return setError(data.error);
+    setNotice(data?.message || 'تم تحديث البريد.');
+    await loadStaff();
+  }
+
+  async function resetReceptionPassword(member) {
+    const password = window.prompt('اكتب كلمة المرور الجديدة (8 أحرف على الأقل):');
+    if (password === null) return;
+    if (password.length < 8) return setError('كلمة المرور يجب ألا تقل عن 8 أحرف.');
+    setBusy(true);
+    const { data, error: e } = await supabase.functions.invoke('manage-reception-users', {
+      body: { action: 'reset_password', user_id: member.user_id, password }
+    });
+    setBusy(false);
+    if (e) return setError('تعذر تغيير كلمة المرور: ' + e.message);
+    if (data?.error) return setError(data.error);
+    setNotice(data?.message || 'تم تغيير كلمة المرور.');
+  }
+
   async function setReceptionActive(member, active) {
     if (!admin) return;
     if (!window.confirm(active ? 'تفعيل حساب الموظفة؟' : 'إيقاف حساب الموظفة؟')) return;
@@ -1318,6 +1347,8 @@ function App() {
               <td>{m.full_name}</td><td>استقبال</td><td>{m.active ? 'مفعّل' : 'متوقف'}</td>
               <td>
                 <Action label="تعديل الاسم" onClick={() => editReceptionName(m)} />
+                <Action label="تعديل البريد" onClick={() => updateReceptionEmail(m)} />
+                <Action label="تغيير كلمة المرور" onClick={() => resetReceptionPassword(m)} />
                 <Action label={m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'} onClick={() => setReceptionActive(m, !m.active)} />
               </td>
             </>)} />
