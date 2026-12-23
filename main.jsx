@@ -50,6 +50,8 @@ function App() {
   const [sessionForm, setSessionForm] = useState({ schedule_id: '', session_date: new Date().toISOString().slice(0, 10) });
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [paymentAllocations, setPaymentAllocations] = useState([]);
+  const [allocationForm, setAllocationForm] = useState({ payment_id: '', charge_id: '', amount: '' });
   const [visits, setVisits] = useState([]);
   const [staff, setStaff] = useState([]);
   const [query, setQuery] = useState('');
@@ -309,18 +311,21 @@ function App() {
 
   async function loadFinance() {
     setBusy(true);
-    const [c, p] = await Promise.all([
+    const [c, p, allocations] = await Promise.all([
       supabase.from('student_charges')
         .select('id,student_id,amount,due_date,status,charge_type,students(full_name)')
         .order('due_date', { ascending: false }),
       supabase.from('student_payments')
         .select('id,student_id,amount,paid_at,notes,students(full_name)')
-        .order('paid_at', { ascending: false })
+        .order('paid_at', { ascending: false }),
+      supabase.from('payment_allocations').select('id,payment_id,charge_id,amount')
     ]);
     if (c.error) setError('تعذر تحميل المستحقات: ' + c.error.message);
     else setCharges(c.data || []);
     if (p.error) setError('تعذر تحميل المدفوعات: ' + p.error.message);
     else setPayments(p.data || []);
+    if (allocations.error) setError('تعذر تحميل توزيع المدفوعات: ' + allocations.error.message);
+    else setPaymentAllocations(allocations.data || []);
     setBusy(false);
   }
 
@@ -585,6 +590,33 @@ function App() {
     setPaymentForm({ student_id: '', amount: '', notes: '' });
     setNotice('تم تسجيل الدفعة.');
     loadFinance();
+  }
+
+  async function allocatePayment(e) {
+    e.preventDefault();
+    if (!admin) return;
+    const payment = payments.find(p => p.id === allocationForm.payment_id);
+    const charge = charges.find(ch => ch.id === allocationForm.charge_id);
+    const amount = Number(allocationForm.amount);
+    if (!payment || !charge || payment.student_id !== charge.student_id || !Number.isFinite(amount) || amount <= 0) {
+      return setError('اختر دفعة ومستحقًا للطالب نفسه، واكتب مبلغًا صحيحًا.');
+    }
+    const usedFromPayment = paymentAllocations.filter(a => a.payment_id === payment.id).reduce((s, a) => s + Number(a.amount), 0);
+    const usedForCharge = paymentAllocations.filter(a => a.charge_id === charge.id).reduce((s, a) => s + Number(a.amount), 0);
+    const available = Number(payment.amount) - usedFromPayment;
+    const remaining = Number(charge.amount) - usedForCharge;
+    if (amount > available + 0.0001 || amount > remaining + 0.0001) {
+      return setError(`المبلغ يتجاوز المتاح. المتبقي من الدفعة ${available.toFixed(2)} ج، والمتبقي على المستحق ${remaining.toFixed(2)} ج.`);
+    }
+    setBusy(true);
+    const { error: e2 } = await supabase.from('payment_allocations').insert({
+      payment_id: payment.id, charge_id: charge.id, amount
+    });
+    setBusy(false);
+    if (e2) return setError('تعذر توزيع الدفعة: ' + e2.message);
+    setAllocationForm({ payment_id: '', charge_id: '', amount: '' });
+    setNotice('تم توزيع الدفعة على المستحق.');
+    await loadFinance();
   }
 
   async function createReception(e) {
@@ -1169,6 +1201,29 @@ function App() {
               <button className="primary" disabled={busy}>تسجيل الدفعة</button>
             </form>
           </div>
+          <div className="panel">
+            <h2>توزيع دفعة على مستحق</h2>
+            <form onSubmit={allocatePayment} style={{ display: 'grid', gap: 12 }}>
+              <label>الدفعة
+                <select required value={allocationForm.payment_id} onChange={e => setAllocationForm({ ...allocationForm, payment_id: e.target.value, charge_id: '' })}>
+                  <option value="">اختر دفعة</option>
+                  {payments.filter(p => Number(p.amount) - paymentAllocations.filter(a => a.payment_id === p.id).reduce((s,a) => s + Number(a.amount),0) > 0.0001).map(p => <option key={p.id} value={p.id}>{p.students?.full_name || 'طالب'} — {Number(p.amount).toFixed(2)} ج — {dateText(p.paid_at)}</option>)}
+                </select>
+              </label>
+              <label>المستحق
+                <select required value={allocationForm.charge_id} onChange={e => setAllocationForm({ ...allocationForm, charge_id: e.target.value })}>
+                  <option value="">اختر مستحقًا</option>
+                  {charges.filter(ch => {
+                    const pay = payments.find(p => p.id === allocationForm.payment_id);
+                    const remaining = Number(ch.amount) - paymentAllocations.filter(a => a.charge_id === ch.id).reduce((s,a) => s + Number(a.amount),0);
+                    return pay && ch.student_id === pay.student_id && remaining > 0.0001 && !['cancelled'].includes(String(ch.status).toLowerCase());
+                  }).map(ch => <option key={ch.id} value={ch.id}>{ch.charge_type} — متبقي {(Number(ch.amount)-paymentAllocations.filter(a=>a.charge_id===ch.id).reduce((s,a)=>s+Number(a.amount),0)).toFixed(2)} ج</option>)}
+                </select>
+              </label>
+              <Field label="المبلغ المراد توزيعه" type="number" value={allocationForm.amount} change={v => setAllocationForm({ ...allocationForm, amount: v })} />
+              <button className="primary" disabled={busy}>تأكيد التوزيع</button>
+            </form>
+          </div>
           <h2>المدفوعات المسجلة</h2>
           <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
             rows={payments.map(p => <>
@@ -1176,12 +1231,17 @@ function App() {
               <td>{dateText(p.paid_at)}</td><td>{p.notes || '—'}</td>
             </>)} />
           <h2>المستحقات</h2>
-          <DataTable headers={['الطالب', 'نوع المستحق', 'المبلغ', 'تاريخ الاستحقاق', 'الحالة']}
-            rows={charges.map(c => <>
-              <td>{c.students?.full_name || '—'}</td><td>{c.charge_type || '—'}</td>
-              <td>{Number(c.amount).toFixed(2)} ج</td><td>{c.due_date || '—'}</td><td>{c.status || '—'}</td>
-            </>)} />
-          <p className="muted">هذه الشاشة تعرض المستحقات وتسجل المدفوعات فقط؛ لا تنشئ رسومًا تلقائيًا ولا توزع الدفعات بعد.</p>
+          <DataTable headers={['الطالب', 'نوع المستحق', 'قيمة المستحق', 'المسدد', 'المتبقي', 'تاريخ الاستحقاق', 'الحالة']}
+            rows={charges.map(ch => {
+              const paid = paymentAllocations.filter(a => a.charge_id === ch.id).reduce((s,a) => s + Number(a.amount),0);
+              const remaining = Math.max(0, Number(ch.amount) - paid);
+              return <>
+                <td>{ch.students?.full_name || '—'}</td><td>{ch.charge_type || '—'}</td>
+                <td>{Number(ch.amount).toFixed(2)} ج</td><td>{paid.toFixed(2)} ج</td><td>{remaining.toFixed(2)} ج</td>
+                <td>{ch.due_date || '—'}</td><td>{remaining <= 0.0001 ? 'مدفوع' : paid > 0 ? 'مدفوع جزئياً' : ch.status || 'غير مدفوع'}</td>
+              </>;
+            })} />
+          <p className="muted">يتم تحديث المتبقي بناءً على التوزيعات المسجلة. لا يتم إنشاء رسوم شهرية تلقائيًا في هذه النسخة.</p>
         </>}
       </div>
     </main>
