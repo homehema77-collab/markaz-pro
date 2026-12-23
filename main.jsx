@@ -41,6 +41,8 @@ function App() {
   const [students, setStudents] = useState([]);
   const [teachers, setTeachers] = useState([]);
   const [groups, setGroups] = useState([]);
+  const [enrollments, setEnrollments] = useState([]);
+  const [enrollmentForm, setEnrollmentForm] = useState({ student_id: '', group_id: '' });
   const [schedules, setSchedules] = useState([]);
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -70,6 +72,7 @@ function App() {
     ['students', 'الطلاب', Users],
     ['teachers', 'المدرسون', GraduationCap],
     ['groups', 'المجموعات', BookOpen],
+    ['enrollments', 'اشتراكات الطلاب', UserCheck],
     ['schedules', 'الجداول', CalendarDays],
     ['scan', 'مسح QR', ScanLine],
     ['visits', 'سجل الزيارات', History],
@@ -147,6 +150,7 @@ function App() {
     if (page === 'students') await loadStudents();
     if (page === 'teachers') await loadTeachers();
     if (page === 'groups') await Promise.all([loadGroups(), loadTeachers(false)]);
+    if (page === 'enrollments') await Promise.all([loadEnrollments(), loadStudents(false), loadGroups(false)]);
     if (page === 'schedules') await Promise.all([loadSchedules(), loadGroups(false)]);
     if (page === 'finance') await Promise.all([loadFinance(), loadStudents(false)]);
     if (page === 'visits') await loadVisits();
@@ -179,6 +183,46 @@ function App() {
     if (e) setError('تعذر تحميل المجموعات: ' + e.message);
     else setGroups(data || []);
     if (show) setBusy(false);
+  }
+
+  async function loadEnrollments(show = true) {
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('enrollments')
+      .select('student_id,group_id,enrolled_at,active,students(full_name,student_code),teaching_groups(group_name)')
+      .order('enrolled_at', { ascending: false });
+    if (e) setError('تعذر تحميل اشتراكات الطلاب: ' + e.message);
+    else setEnrollments(data || []);
+    if (show) setBusy(false);
+  }
+
+  async function addEnrollment(e) {
+    e.preventDefault();
+    if (!admin) return;
+    if (!enrollmentForm.student_id || !enrollmentForm.group_id) return setError('اختر الطالب والمجموعة.');
+    setBusy(true);
+    const { error: e2 } = await supabase.from('enrollments').upsert({
+      student_id: enrollmentForm.student_id,
+      group_id: enrollmentForm.group_id,
+      enrolled_at: new Date().toISOString().slice(0, 10),
+      active: true
+    }, { onConflict: 'student_id,group_id' });
+    setBusy(false);
+    if (e2) return setError('تعذر ربط الطالب بالمجموعة: ' + e2.message);
+    setEnrollmentForm({ student_id: '', group_id: '' });
+    setNotice('تم تسجيل اشتراك الطالب في المجموعة.');
+    await loadEnrollments(false);
+  }
+
+  async function toggleEnrollment(row) {
+    if (!admin) return;
+    setBusy(true);
+    const { error: e } = await supabase.from('enrollments')
+      .update({ active: !row.active })
+      .eq('student_id', row.student_id).eq('group_id', row.group_id);
+    setBusy(false);
+    if (e) return setError('تعذر تحديث الاشتراك: ' + e.message);
+    setNotice(row.active ? 'تم إيقاف الاشتراك.' : 'تم تفعيل الاشتراك.');
+    await loadEnrollments(false);
   }
 
   async function loadSchedules(show = true) {
@@ -769,6 +813,36 @@ function App() {
                 <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>{s.active ? 'إيقاف' : 'تفعيل'}</button>
                 <button className="text-btn" onClick={() => deleteStudent(s)}>حذف</button>
               </td>}
+            </>)} />
+        </>}
+
+        {page === 'enrollments' && admin && <>
+          <Head title="اشتراكات الطلاب" sub="ربط الطلاب بالمجموعات وإدارة الاشتراكات" refresh={loadEnrollments} />
+          <div className="panel">
+            <h2>إضافة طالب إلى مجموعة</h2>
+            <form onSubmit={addEnrollment} style={{ display: 'grid', gap: 12 }}>
+              <label>الطالب
+                <select required value={enrollmentForm.student_id} onChange={e => setEnrollmentForm({ ...enrollmentForm, student_id: e.target.value })}>
+                  <option value="">اختر الطالب</option>
+                  {students.filter(s => s.active).map(s => <option key={s.id} value={s.id}>{s.full_name} - {s.student_code}</option>)}
+                </select>
+              </label>
+              <label>المجموعة
+                <select required value={enrollmentForm.group_id} onChange={e => setEnrollmentForm({ ...enrollmentForm, group_id: e.target.value })}>
+                  <option value="">اختر المجموعة</option>
+                  {groups.filter(g => g.active).map(g => <option key={g.id} value={g.id}>{g.group_name}</option>)}
+                </select>
+              </label>
+              <button className="primary" disabled={busy}>حفظ الاشتراك</button>
+            </form>
+          </div>
+          <SearchBox query={query} setQuery={setQuery} />
+          <DataTable headers={['الطالب', 'الكود', 'المجموعة', 'تاريخ الاشتراك', 'الحالة', 'الإجراء']}
+            rows={enrollments.filter(r => (r.students?.full_name || '').includes(query) || (r.teaching_groups?.group_name || '').includes(query)).map(r => <>
+              <td>{r.students?.full_name || '—'}</td><td>{r.students?.student_code || '—'}</td>
+              <td>{r.teaching_groups?.group_name || '—'}</td><td>{r.enrolled_at || '—'}</td>
+              <td>{r.active ? 'نشط' : 'متوقف'}</td>
+              <td><Action label={r.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleEnrollment(r)} /></td>
             </>)} />
         </>}
 
