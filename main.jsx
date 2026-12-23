@@ -1224,6 +1224,12 @@ function App() {
               <button className="primary" disabled={busy}>تأكيد التوزيع</button>
             </form>
           </div>
+          <div className="stats">
+            <Stat icon={Wallet} title="إجمالي المقبوضات" value={payments.reduce((sum,p) => sum + Number(p.amount || 0),0).toFixed(2) + ' ج'} hint="كل الدفعات المسجلة" />
+            <Stat icon={BookOpen} title="إجمالي المستحقات" value={charges.reduce((sum,ch) => sum + Number(ch.amount || 0),0).toFixed(2) + ' ج'} hint="كل الرسوم المسجلة" />
+            <Stat icon={UserCheck} title="المتبقي على الطلاب" value={charges.reduce((sum,ch) => sum + Math.max(0,Number(ch.amount || 0) - paymentAllocations.filter(a => a.charge_id === ch.id).reduce((s,a) => s + Number(a.amount || 0),0)),0).toFixed(2) + ' ج'} hint="حسب التوزيعات المسجلة" />
+            <Stat icon={Wallet} title="دفعات غير موزعة" value={payments.reduce((sum,p) => sum + Math.max(0,Number(p.amount || 0) - paymentAllocations.filter(a => a.payment_id === p.id).reduce((s,a) => s + Number(a.amount || 0),0)),0).toFixed(2) + ' ج'} hint="رصيد لم يخصص لمستحق" />
+          </div>
           <h2>المدفوعات المسجلة</h2>
           <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
             rows={payments.map(p => <>
