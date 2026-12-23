@@ -73,6 +73,7 @@ function App() {
   const [scanResult, setScanResult] = useState(null);
   const [manualStudentQuery, setManualStudentQuery] = useState('');
   const [manualVisitResult, setManualVisitResult] = useState(null);
+  const [showPresentStudents, setShowPresentStudents] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -388,13 +389,17 @@ function App() {
     let visitsQuery = supabase.from('visits')
       .select('id,student_id,entry_at,exit_at,entry_staff,exit_staff,students(full_name,student_code)')
       .order('entry_at', { ascending: false });
+    const localToday = new Date();
+    const todayStart = new Date(localToday.getFullYear(), localToday.getMonth(), localToday.getDate());
+    const tomorrowStart = new Date(localToday.getFullYear(), localToday.getMonth(), localToday.getDate() + 1);
     if (visitsFrom) visitsQuery = visitsQuery.gte('entry_at', new Date(visitsFrom + 'T00:00:00').toISOString());
+    else if (page === 'home') visitsQuery = visitsQuery.gte('entry_at', todayStart.toISOString());
     if (visitsTo) {
       const endDate = new Date(visitsTo + 'T00:00:00');
       endDate.setDate(endDate.getDate() + 1);
       visitsQuery = visitsQuery.lt('entry_at', endDate.toISOString());
-    }
-    if (!visitsFrom && !visitsTo) visitsQuery = visitsQuery.limit(500);
+    } else if (!visitsFrom && page === 'home') visitsQuery = visitsQuery.lt('entry_at', tomorrowStart.toISOString());
+    if (!visitsFrom && !visitsTo && page !== 'home') visitsQuery = visitsQuery.limit(500);
     const { data, error: e } = await visitsQuery;
     if (e) {
       setError('تعذر تحميل سجل الزيارات: ' + e.message);
@@ -1040,9 +1045,22 @@ function App() {
             <Stat icon={Users} title="الطلاب" value={students.length} hint="إجمالي الطلاب" />
             <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="إجمالي المدرسين" />
             <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="إجمالي المجموعات" />
-            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من الزيارات المحمّلة" />
+            <div onClick={() => setShowPresentStudents(v => !v)} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+              <Stat icon={UserCheck} title="داخل السنتر اليوم" value={visits.filter(v => !v.exit_at).length} hint="اضغط لمعرفة الطلاب الموجودين الآن" />
+            </div>
           </div>
-          <h2>آخر الزيارات</h2>
+          {showPresentStudents && <>
+            <h2>الطلاب الموجودون داخل السنتر الآن</h2>
+            <DataTable headers={['الطالب','الكود','وقت الدخول','الحالة']}
+              rows={visits.filter(v => !v.exit_at).map(v => <>
+                <td>{v.students?.full_name || '—'}</td>
+                <td>{v.students?.student_code || '—'}</td>
+                <td>{dateText(v.entry_at)}</td>
+                <td>داخل السنتر</td>
+              </>)} />
+            {visits.filter(v => !v.exit_at).length === 0 && <p className="muted">لا يوجد طلاب مسجلون داخل السنتر حاليًا.</p>}
+          </>}
+          <h2>زيارات اليوم</h2>
           <DataTable headers={['الطالب', 'الكود', 'الدخول', 'الخروج', 'الحالة']}
             rows={visits.slice(0, 10).map(v => <>
               <td>{v.students?.full_name || '—'}</td>
