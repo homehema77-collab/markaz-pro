@@ -776,6 +776,20 @@ function App() {
     loadStaff();
   }
 
+  async function editReceptionName(member) {
+    if (!admin) return;
+    const nextName = window.prompt('اكتب اسم الموظفة الجديد:', member.full_name || '');
+    if (nextName === null) return;
+    if (!nextName.trim()) return setError('اسم الموظفة لا يمكن أن يكون فارغًا.');
+    setBusy(true);
+    const { error: e } = await supabase.from('staff_profiles')
+      .update({ full_name: nextName.trim() }).eq('user_id', member.user_id).eq('role', 'reception');
+    setBusy(false);
+    if (e) return setError('تعذر تعديل اسم الموظفة: ' + e.message);
+    setNotice('تم تعديل اسم الموظفة.');
+    await loadStaff();
+  }
+
   async function setReceptionActive(member, active) {
     if (!admin) return;
     if (!window.confirm(active ? 'تفعيل حساب الموظفة؟' : 'إيقاف حساب الموظفة؟')) return;
@@ -1299,10 +1313,13 @@ function App() {
             </form>
           </div>
           <h2>حسابات الاستقبال</h2>
-          <DataTable headers={['الاسم', 'الدور', 'الحالة', 'الإجراء']}
+          <DataTable headers={['الاسم', 'الدور', 'الحالة', 'الإجراءات']}
             rows={staff.map(m => <>
               <td>{m.full_name}</td><td>استقبال</td><td>{m.active ? 'مفعّل' : 'متوقف'}</td>
-              <td><Action label={m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'} onClick={() => setReceptionActive(m, !m.active)} /></td>
+              <td>
+                <Action label="تعديل الاسم" onClick={() => editReceptionName(m)} />
+                <Action label={m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'} onClick={() => setReceptionActive(m, !m.active)} />
+              </td>
             </>)} />
         </>}
 
