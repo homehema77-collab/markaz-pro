@@ -44,6 +44,10 @@ function App() {
   const [enrollments, setEnrollments] = useState([]);
   const [enrollmentForm, setEnrollmentForm] = useState({ student_id: '', group_id: '' });
   const [schedules, setSchedules] = useState([]);
+  const [classSessions, setClassSessions] = useState([]);
+  const [classAttendance, setClassAttendance] = useState([]);
+  const [selectedSession, setSelectedSession] = useState('');
+  const [sessionForm, setSessionForm] = useState({ schedule_id: '', session_date: new Date().toISOString().slice(0, 10) });
   const [charges, setCharges] = useState([]);
   const [payments, setPayments] = useState([]);
   const [visits, setVisits] = useState([]);
@@ -75,6 +79,7 @@ function App() {
     ['groups', 'المجموعات', BookOpen],
     ['enrollments', 'اشتراكات الطلاب', UserCheck],
     ['schedules', 'الجداول', CalendarDays],
+    ['classes', 'الحصص والحضور', CalendarDays],
     ['scan', 'مسح QR', ScanLine],
     ['visits', 'سجل الزيارات', History],
     ['staff', 'موظفات الاستقبال', UserPlus],
@@ -153,6 +158,7 @@ function App() {
     if (page === 'groups') await Promise.all([loadGroups(), loadTeachers(false)]);
     if (page === 'enrollments') await Promise.all([loadEnrollments(), loadStudents(false), loadGroups(false)]);
     if (page === 'schedules') await Promise.all([loadSchedules(), loadGroups(false)]);
+    if (page === 'classes') await Promise.all([loadClassSessions(), loadSchedules(false), loadEnrollments(false)]);
     if (page === 'finance') await Promise.all([loadFinance(), loadStudents(false)]);
     if (page === 'visits') await loadVisits();
     if (page === 'staff') await loadStaff();
@@ -234,6 +240,71 @@ function App() {
     if (e) setError('تعذر تحميل الجداول: ' + e.message);
     else setSchedules(data || []);
     if (show) setBusy(false);
+  }
+
+  async function loadClassSessions(show = true) {
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('class_sessions')
+      .select('id,schedule_id,session_date,starts_at,ends_at,status,schedules(day_of_week,starts_at,ends_at,teaching_groups(group_name))')
+      .order('session_date', { ascending: false }).limit(200);
+    if (e) setError('تعذر تحميل الحصص: ' + e.message);
+    else {
+      setClassSessions(data || []);
+      if (selectedSession && !(data || []).some(x => x.id === selectedSession)) setSelectedSession('');
+    }
+    if (show) setBusy(false);
+  }
+
+  async function createClassSession(e) {
+    e.preventDefault();
+    if (!admin) return;
+    const schedule = schedules.find(x => x.id === sessionForm.schedule_id);
+    if (!schedule || !sessionForm.session_date) return setError('اختر جدول المجموعة وتاريخ الحصة.');
+    const starts = new Date(`${sessionForm.session_date}T${String(schedule.starts_at).slice(0, 8)}`);
+    const ends = new Date(`${sessionForm.session_date}T${String(schedule.ends_at).slice(0, 8)}`);
+    if (!Number.isFinite(starts.getTime()) || !Number.isFinite(ends.getTime()) || ends <= starts) {
+      return setError('وقت نهاية الحصة يجب أن يكون بعد وقت بدايتها.');
+    }
+    setBusy(true);
+    const { error: e2 } = await supabase.from('class_sessions').insert({
+      schedule_id: schedule.id,
+      session_date: sessionForm.session_date,
+      starts_at: starts.toISOString(),
+      ends_at: ends.toISOString(),
+      status: 'scheduled'
+    });
+    setBusy(false);
+    if (e2) return setError('تعذر إنشاء الحصة: ' + e2.message);
+    setNotice('تم إنشاء الحصة.');
+    await loadClassSessions(false);
+  }
+
+  async function loadClassAttendance(sessionId) {
+    setSelectedSession(sessionId);
+    setClassAttendance([]);
+    if (!sessionId) return;
+    setBusy(true);
+    const { data, error: e } = await supabase.from('class_attendance')
+      .select('id,session_id,student_id,status,recorded_at,students(full_name,student_code)')
+      .eq('session_id', sessionId).order('recorded_at', { ascending: false });
+    setBusy(false);
+    if (e) return setError('تعذر تحميل حضور الحصة: ' + e.message);
+    setClassAttendance(data || []);
+  }
+
+  async function setClassAttendanceStatus(studentId, status) {
+    if (!admin || !selectedSession) return;
+    setBusy(true);
+    const { error: e } = await supabase.from('class_attendance').upsert({
+      session_id: selectedSession,
+      student_id: studentId,
+      status,
+      recorded_at: new Date().toISOString()
+    }, { onConflict: 'session_id,student_id' });
+    setBusy(false);
+    if (e) return setError('تعذر تسجيل الحضور: ' + e.message);
+    setNotice(status === 'present' ? 'تم تسجيل حضور الطالب.' : 'تم تسجيل غياب الطالب.');
+    await loadClassAttendance(selectedSession);
   }
 
   async function loadFinance() {
@@ -954,6 +1025,48 @@ function App() {
             </>)} />
         </>}
 
+        {page === 'classes' && admin && <>
+          <Head title="الحصص والحضور" sub="إنشاء الحصص وتسجيل حضور الطلاب" refresh={() => loadClassSessions()} />
+          <div className="panel">
+            <h2>إنشاء حصة من جدول أسبوعي</h2>
+            <form onSubmit={createClassSession} style={{ display: 'grid', gap: 12 }}>
+              <label>موعد المجموعة
+                <select required value={sessionForm.schedule_id} onChange={e => setSessionForm({ ...sessionForm, schedule_id: e.target.value })}>
+                  <option value="">اختر موعدًا</option>
+                  {schedules.filter(s => s.active).map(s => <option key={s.id} value={s.id}>{s.teaching_groups?.group_name || 'مجموعة'} — {days[s.day_of_week]} ({String(s.starts_at).slice(0,5)}–{String(s.ends_at).slice(0,5)})</option>)}
+                </select>
+              </label>
+              <Field label="تاريخ الحصة" type="date" value={sessionForm.session_date} change={v => setSessionForm({ ...sessionForm, session_date: v })} />
+              <button className="primary" disabled={busy}>إنشاء الحصة</button>
+            </form>
+          </div>
+          <div className="panel">
+            <h2>تسجيل الحضور</h2>
+            <label>اختر الحصة
+              <select value={selectedSession} onChange={e => loadClassAttendance(e.target.value)}>
+                <option value="">اختر حصة</option>
+                {classSessions.map(s => <option key={s.id} value={s.id}>{s.schedules?.teaching_groups?.group_name || 'مجموعة'} — {s.session_date} — {String(s.schedules?.starts_at || '').slice(0,5)}</option>)}
+              </select>
+            </label>
+            {selectedSession && <DataTable headers={['الطالب', 'الكود', 'الحالة', 'تسجيل الحضور', 'تسجيل الغياب']}
+              rows={enrollments.filter(en => en.active && en.group_id === classSessions.find(s => s.id === selectedSession)?.schedules?.group_id).map(en => {
+                const attendance = classAttendance.find(a => a.student_id === en.student_id);
+                return <>
+                  <td>{en.students?.full_name || '—'}</td><td>{en.students?.student_code || '—'}</td>
+                  <td>{attendance?.status === 'present' ? 'حاضر' : attendance?.status === 'absent' ? 'غائب' : 'لم يسجل'}</td>
+                  <td><Action label="حاضر" onClick={() => setClassAttendanceStatus(en.student_id, 'present')} /></td>
+                  <td><Action label="غائب" onClick={() => setClassAttendanceStatus(en.student_id, 'absent')} /></td>
+                </>;
+              })} />}
+            {selectedSession && classAttendance.length === 0 && <p className="muted">لم يتم تسجيل حضور لهذه الحصة بعد.</p>}
+          </div>
+          <h2>الحصص المسجلة</h2>
+          <DataTable headers={['المجموعة', 'التاريخ', 'وقت البداية', 'وقت النهاية', 'الحالة']}
+            rows={classSessions.map(s => <>
+              <td>{s.schedules?.teaching_groups?.group_name || '—'}</td><td>{s.session_date}</td>
+              <td>{dateText(s.starts_at)}</td><td>{dateText(s.ends_at)}</td><td>{s.status || '—'}</td>
+            </>)} />
+        </>}
         {page === 'scan' && <Scanner onScan={processQR} result={scanResult} setResult={setScanResult} />}
 
         {page === 'student-qr' && admin && <>
