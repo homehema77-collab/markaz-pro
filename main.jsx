@@ -245,7 +245,7 @@ function App() {
   async function loadClassSessions(show = true) {
     if (show) setBusy(true);
     const { data, error: e } = await supabase.from('class_sessions')
-      .select('id,schedule_id,session_date,starts_at,ends_at,status,schedules(day_of_week,starts_at,ends_at,teaching_groups(group_name))')
+      .select('id,schedule_id,session_date,starts_at,ends_at,status,schedules(id,group_id,day_of_week,starts_at,ends_at,teaching_groups(group_name))')
       .order('session_date', { ascending: false }).limit(200);
     if (e) setError('تعذر تحميل الحصص: ' + e.message);
     else {
