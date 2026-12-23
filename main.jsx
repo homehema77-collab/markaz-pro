@@ -839,7 +839,7 @@ function App() {
 
   const visibleNav = nav.filter(([id]) => {
     if (reception) return id === 'scan';
-    if (!admin) return !['staff', 'finance', 'visits'].includes(id);
+    if (!admin) return !['staff', 'finance', 'visits', 'reports', 'classes'].includes(id);
     return true;
   });
 
