@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
@@ -8,14 +7,16 @@ import * as XLSX from 'xlsx';
 import {
   Users, GraduationCap, BookOpen, ScanLine, LogOut, LayoutDashboard,
   Search, RefreshCw, ShieldCheck, Menu, X, Bell, UserRound, CalendarDays,
-  Wallet, Copy, UserPlus, Upload, Download, History, UserCheck,
-  UserX, QrCode, FileSpreadsheet, Eye, EyeOff
+  Wallet, Copy, UserPlus, Download, History, UserCheck,
+  FileSpreadsheet, Eye, EyeOff, Trash2, Pencil, Power
 } from 'lucide-react';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = url && anon ? createClient(url, anon) : null;
+
+const days = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const emptyStudent = {
   student_code: '', full_name: '', stage: '', grade: '', phone: '',
@@ -24,10 +25,8 @@ const emptyStudent = {
 const emptyTeacher = { full_name: '', subject: '', phone: '', active: true };
 const emptyGroup = { group_name: '', grade: '', room: '', teacher_id: '', active: true };
 const emptySchedule = {
-  group_id: '', day_of_week: '1', starts_at: '16:00', ends_at: '17:00'
+  group_id: '', day_of_week: '1', starts_at: '16:00', ends_at: '17:00', active: true
 };
-
-const days = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 function App() {
   const [session, setSession] = useState(null);
@@ -36,8 +35,6 @@ function App() {
   const [page, setPage] = useState('home');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -56,16 +53,14 @@ function App() {
   const [studentForm, setStudentForm] = useState(emptyStudent);
   const [selected, setSelected] = useState(null);
   const [qrData, setQrData] = useState('');
-  const [paymentForm, setPaymentForm] = useState({
-    student_id: '', amount: '', notes: ''
-  });
-  const [staffForm, setStaffForm] = useState({
-    full_name: '', email: '', password: ''
-  });
+  const [paymentForm, setPaymentForm] = useState({ student_id: '', amount: '', notes: '' });
+  const [staffForm, setStaffForm] = useState({ full_name: '', email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [importPreview, setImportPreview] = useState([]);
   const [importErrors, setImportErrors] = useState([]);
   const [scanResult, setScanResult] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const admin = profile?.role === 'admin';
   const reception = profile?.role === 'reception';
@@ -85,25 +80,21 @@ function App() {
   useEffect(() => {
     if (!supabase) return;
     let alive = true;
-
     supabase.auth.getSession().then(({ data, error: e }) => {
       if (!alive) return;
       if (e) setError(e.message);
       setSession(data?.session || null);
     });
-
-    const { data: { subscription } } =
-      supabase.auth.onAuthStateChange((event, next) => {
-        if (!alive) return;
-        setSession(next);
-        if (event === 'PASSWORD_RECOVERY') setPage('reset-password');
-        if (event === 'SIGNED_OUT') {
-          setProfile(null);
-          setProfileReady(false);
-          setPage('home');
-        }
-      });
-
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      if (!alive) return;
+      setSession(next);
+      if (event === 'PASSWORD_RECOVERY') setPage('reset-password');
+      if (event === 'SIGNED_OUT') {
+        setProfile(null);
+        setProfileReady(false);
+        setPage('home');
+      }
+    });
     return () => {
       alive = false;
       subscription.unsubscribe();
@@ -121,7 +112,7 @@ function App() {
 
   useEffect(() => {
     if (!session || !profileReady || !profile) return;
-    if (reception && !['scan'].includes(page)) {
+    if (reception && page !== 'scan') {
       setPage('scan');
       return;
     }
@@ -130,11 +121,9 @@ function App() {
 
   async function loadProfile() {
     setProfileReady(false);
-    const { data, error: e } = await supabase
-      .from('staff_profiles')
+    const { data, error: e } = await supabase.from('staff_profiles')
       .select('user_id,full_name,role,active')
-      .eq('user_id', session.user.id)
-      .maybeSingle();
+      .eq('user_id', session.user.id).maybeSingle();
 
     if (e) {
       setError('تعذر تحميل الصلاحيات: ' + e.message);
@@ -157,24 +146,16 @@ function App() {
     }
     if (page === 'students') await loadStudents();
     if (page === 'teachers') await loadTeachers();
-    if (page === 'groups') await loadGroups();
-    if (page === 'schedules') await loadSchedules();
-    if (page === 'finance') await loadFinance();
+    if (page === 'groups') await Promise.all([loadGroups(), loadTeachers(false)]);
+    if (page === 'schedules') await Promise.all([loadSchedules(), loadGroups(false)]);
+    if (page === 'finance') await Promise.all([loadFinance(), loadStudents(false)]);
     if (page === 'visits') await loadVisits();
     if (page === 'staff') await loadStaff();
   }
 
-  async function runLoad(fn) {
-    setBusy(true);
-    setError('');
-    try { await fn(); }
-    finally { setBusy(false); }
-  }
-
   async function loadStudents(show = true) {
     if (show) setBusy(true);
-    const { data, error: e } = await supabase
-      .from('students')
+    const { data, error: e } = await supabase.from('students')
       .select('id,student_code,full_name,stage,grade,phone,active,created_at')
       .order('full_name');
     if (e) setError('تعذر تحميل الطلاب: ' + e.message);
@@ -182,50 +163,49 @@ function App() {
     if (show) setBusy(false);
   }
 
-  async function loadTeachers() {
-    await runLoad(async () => {
-      const { data, error: e } = await supabase.from('teachers')
-        .select('*').order('full_name');
-      if (e) setError('تعذر تحميل المدرسين: ' + e.message);
-      else setTeachers(data || []);
-    });
+  async function loadTeachers(show = true) {
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('teachers').select('*').order('full_name');
+    if (e) setError('تعذر تحميل المدرسين: ' + e.message);
+    else setTeachers(data || []);
+    if (show) setBusy(false);
   }
 
-  async function loadGroups() {
-    await runLoad(async () => {
-      const { data, error: e } = await supabase.from('teaching_groups')
-        .select('id,group_name,grade,room,active,teacher_id,teachers(full_name)')
-        .order('group_name');
-      if (e) setError('تعذر تحميل المجموعات: ' + e.message);
-      else setGroups(data || []);
-    });
+  async function loadGroups(show = true) {
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('teaching_groups')
+      .select('id,group_name,grade,room,active,teacher_id,teachers(full_name)')
+      .order('group_name');
+    if (e) setError('تعذر تحميل المجموعات: ' + e.message);
+    else setGroups(data || []);
+    if (show) setBusy(false);
   }
 
-  async function loadSchedules() {
-    await runLoad(async () => {
-      const { data, error: e } = await supabase.from('schedules')
-        .select('id,group_id,day_of_week,starts_at,ends_at,teaching_groups(group_name)')
-        .order('day_of_week').order('starts_at');
-      if (e) setError('تعذر تحميل الجداول: ' + e.message);
-      else setSchedules(data || []);
-    });
+  async function loadSchedules(show = true) {
+    if (show) setBusy(true);
+    const { data, error: e } = await supabase.from('schedules')
+      .select('id,group_id,day_of_week,starts_at,ends_at,active,teaching_groups(group_name)')
+      .order('day_of_week').order('starts_at');
+    if (e) setError('تعذر تحميل الجداول: ' + e.message);
+    else setSchedules(data || []);
+    if (show) setBusy(false);
   }
 
   async function loadFinance() {
-    await runLoad(async () => {
-      const [c, p] = await Promise.all([
-        supabase.from('student_charges')
-          .select('id,student_id,amount,due_date,status,charge_type,students(full_name)')
-          .order('due_date', { ascending: false }),
-        supabase.from('student_payments')
-          .select('id,student_id,amount,paid_at,notes,students(full_name)')
-          .order('paid_at', { ascending: false })
-      ]);
-      if (c.error) setError('تعذر تحميل المستحقات: ' + c.error.message);
-      else setCharges(c.data || []);
-      if (p.error) setError('تعذر تحميل المدفوعات: ' + p.error.message);
-      else setPayments(p.data || []);
-    });
+    setBusy(true);
+    const [c, p] = await Promise.all([
+      supabase.from('student_charges')
+        .select('id,student_id,amount,due_date,status,charge_type,students(full_name)')
+        .order('due_date', { ascending: false }),
+      supabase.from('student_payments')
+        .select('id,student_id,amount,paid_at,notes,students(full_name)')
+        .order('paid_at', { ascending: false })
+    ]);
+    if (c.error) setError('تعذر تحميل المستحقات: ' + c.error.message);
+    else setCharges(c.data || []);
+    if (p.error) setError('تعذر تحميل المدفوعات: ' + p.error.message);
+    else setPayments(p.data || []);
+    setBusy(false);
   }
 
   async function loadVisits(show = true) {
@@ -241,13 +221,13 @@ function App() {
 
   async function loadStaff() {
     if (!admin) return;
-    await runLoad(async () => {
-      const { data, error: e } = await supabase.from('staff_profiles')
-        .select('user_id,full_name,role,active,created_at')
-        .eq('role', 'reception').order('full_name');
-      if (e) setError('تعذر تحميل الموظفات: ' + e.message);
-      else setStaff(data || []);
-    });
+    setBusy(true);
+    const { data, error: e } = await supabase.from('staff_profiles')
+      .select('user_id,full_name,role,active,created_at')
+      .eq('role', 'reception').order('full_name');
+    if (e) setError('تعذر تحميل الموظفات: ' + e.message);
+    else setStaff(data || []);
+    setBusy(false);
   }
 
   async function signIn(e) {
@@ -272,7 +252,6 @@ function App() {
   async function saveStudent(e) {
     e.preventDefault();
     if (!admin) return setError('الإضافة للمدير فقط.');
-
     const p = {
       p_student_code: studentForm.student_code.trim(),
       p_full_name: studentForm.full_name.trim(),
@@ -285,11 +264,10 @@ function App() {
     setBusy(true);
     const { data, error: e2 } = await supabase.rpc('create_student_with_guardian', p);
     if (!e2 && data && (studentForm.stage || studentForm.phone)) {
-      const { error: updateError } = await supabase.from('students')
-        .update({
-          stage: studentForm.stage || null,
-          phone: studentForm.phone || null
-        }).eq('id', data);
+      const { error: updateError } = await supabase.from('students').update({
+        stage: studentForm.stage || null,
+        phone: studentForm.phone || null
+      }).eq('id', data);
       if (updateError) {
         setBusy(false);
         return setError('تم إنشاء الطالب لكن تعذر حفظ المرحلة أو الهاتف: ' + updateError.message);
@@ -307,7 +285,9 @@ function App() {
     e.preventDefault();
     if (!admin) return setError('هذه العملية للمدير فقط.');
     const values = {};
-    fields.forEach(k => { values[k] = form[k] === '' ? null : form[k]; });
+    fields.forEach(k => {
+      values[k] = form[k] === '' ? null : form[k];
+    });
     setBusy(true);
     const request = editing
       ? supabase.from(table).update(values).eq('id', editing.id)
@@ -318,7 +298,7 @@ function App() {
     setForm(null);
     setEditing(null);
     setNotice('تم حفظ ' + label + ' بنجاح.');
-    reload();
+    await reload(false);
   }
 
   function beginAdd(defaults) {
@@ -341,15 +321,32 @@ function App() {
     if (!admin) return setError('هذه العملية للمدير فقط.');
     const { error: e } = await supabase.from(table)
       .update({ active: !item.active }).eq('id', item.id);
-    if (e) setError(e.message);
+    if (e) setError('تعذر تغيير الحالة: ' + e.message);
     else {
       setNotice(item.active ? 'تم الإيقاف مع الاحتفاظ بالبيانات.' : 'تمت إعادة التفعيل.');
-      reload();
+      await reload(false);
+    }
+  }
+
+  async function deleteRow(table, item, label, reload) {
+    if (!admin) return setError('الحذف للمدير فقط.');
+    const name = item.group_name || item.full_name || item.id;
+    if (!window.confirm(`تأكيد حذف ${label} "${name}" نهائيًا؟`)) return;
+    setBusy(true);
+    const { error: e } = await supabase.from(table).delete().eq('id', item.id);
+    setBusy(false);
+    if (e) {
+      setError(`تعذر حذف ${label}. قد يكون مرتبطًا بسجلات أخرى: ${e.message}`);
+    } else {
+      setNotice(`تم حذف ${label} بنجاح.`);
+      setForm(null);
+      setEditing(null);
+      await reload(false);
     }
   }
 
   async function deleteStudent(student) {
-    if (!admin) return setError('الحذف للمدير فقط.');
+    if (!admin) return;
     if (!window.confirm(`تأكيد الحذف النهائي للطالب ${student.full_name}؟`)) return;
     setBusy(true);
     const { error: e } = await supabase.rpc('delete_student_permanently', {
@@ -364,7 +361,7 @@ function App() {
   }
 
   async function issueQR(student) {
-    if (!admin) return setError('إصدار QR للمدير فقط.');
+    if (!admin) return;
     setBusy(true);
     const { data, error: e } = await supabase.rpc('issue_student_qr', {
       p_student_id: student.id
@@ -391,27 +388,25 @@ function App() {
 
   async function shareQR() {
     if (!qrData) return;
-    const text = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}. احتفظ بها لاستخدامها عند الحضور والانصراف.`;
+    const message = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}.`;
     try {
       const dataUrl = await QRCode.toDataURL(qrData, { width: 600, margin: 2 });
       const blob = await (await fetch(dataUrl)).blob();
       const file = new File([blob], 'student-qr.png', { type: 'image/png' });
       if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'بطاقة الطالب', text });
+        await navigator.share({ files: [file], title: 'بطاقة الطالب', text: message });
       } else {
         await downloadQR();
-        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+        window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
       }
     } catch {
       await downloadQR();
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+      window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
     }
   }
 
   async function processQR(token) {
-    const { data, error: e } = await supabase.rpc('process_student_qr', {
-      p_token: token
-    });
+    const { data, error: e } = await supabase.rpc('process_student_qr', { p_token: token });
     if (e) throw e;
     if (!data?.success) throw new Error(data?.message || 'تعذر تسجيل الحركة.');
     setScanResult(data);
@@ -420,7 +415,7 @@ function App() {
 
   async function addPayment(e) {
     e.preventDefault();
-    if (!admin) return setError('تسجيل المدفوعات للمدير فقط.');
+    if (!admin) return;
     const amount = Number(paymentForm.amount);
     if (!paymentForm.student_id || !Number.isFinite(amount) || amount <= 0) {
       return setError('اختر الطالب واكتب مبلغًا صحيحًا.');
@@ -463,8 +458,7 @@ function App() {
 
   async function setReceptionActive(member, active) {
     if (!admin) return;
-    const ok = window.confirm(active ? 'تفعيل حساب الموظفة؟' : 'إيقاف حساب الموظفة؟');
-    if (!ok) return;
+    if (!window.confirm(active ? 'تفعيل حساب الموظفة؟' : 'إيقاف حساب الموظفة؟')) return;
     setBusy(true);
     const { data, error: e } = await supabase.functions.invoke('manage-reception-users', {
       body: { action: 'set_active', user_id: member.user_id, active }
@@ -478,13 +472,9 @@ function App() {
 
   function downloadTemplate() {
     const rows = [{
-      student_code: '1001',
-      full_name: 'اسم الطالب',
-      stage: 'إعدادي',
-      grade: 'الأول',
-      phone: '01000000000',
-      guardian_name: 'اسم ولي الأمر',
-      guardian_whatsapp: '201000000000'
+      student_code: '1001', full_name: 'اسم الطالب', stage: 'إعدادي',
+      grade: 'الأول', phone: '01000000000',
+      guardian_name: 'اسم ولي الأمر', guardian_whatsapp: '201000000000'
     }];
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -525,9 +515,7 @@ function App() {
       });
       const existing = new Set(students.map(s => s.student_code));
       normalized.forEach(r => {
-        if (existing.has(r.student_code)) {
-          errors.push(`السطر ${r.row_number}: الكود ${r.student_code} موجود بالفعل.`);
-        }
+        if (existing.has(r.student_code)) errors.push(`السطر ${r.row_number}: الكود ${r.student_code} موجود بالفعل.`);
       });
       setImportPreview(normalized);
       setImportErrors(errors);
@@ -541,13 +529,9 @@ function App() {
     if (!admin || !importPreview.length) return;
     if (importErrors.length) return setError('عالج الأخطاء الظاهرة قبل الاستيراد.');
     const payload = importPreview.map(r => ({
-      student_code: r.student_code,
-      full_name: r.full_name,
-      stage: r.stage,
-      grade: r.grade,
-      phone: r.phone,
-      guardian_name: r.guardian_name,
-      guardian_whatsapp: r.guardian_whatsapp
+      student_code: r.student_code, full_name: r.full_name,
+      stage: r.stage, grade: r.grade, phone: r.phone,
+      guardian_name: r.guardian_name, guardian_whatsapp: r.guardian_whatsapp
     }));
     setBusy(true);
     const { data, error: e } = await supabase.rpc('import_students_bulk', {
@@ -561,13 +545,13 @@ function App() {
     loadStudents();
   }
 
-  function filteredStudents() {
+  const filteredStudents = () => {
     const q = query.trim().toLowerCase();
     return students.filter(s =>
       [s.full_name, s.student_code, s.phone, s.grade, s.stage]
         .some(v => String(v || '').toLowerCase().includes(q))
     );
-  }
+  };
 
   if (page === 'reset-password') {
     return <div className="login-wrap"><div className="login-card">
@@ -583,10 +567,8 @@ function App() {
         if (e2) setError(e2.message);
         else { setNotice('تم تغيير كلمة المرور.'); await signOut(); }
       }}>
-        <Field label="كلمة المرور الجديدة" type="password" value={newPassword}
-          change={setNewPassword} />
-        <Field label="تأكيد كلمة المرور" type="password" value={confirmPassword}
-          change={setConfirmPassword} />
+        <Field label="كلمة المرور الجديدة" type="password" value={newPassword} change={setNewPassword} />
+        <Field label="تأكيد كلمة المرور" type="password" value={confirmPassword} change={setConfirmPassword} />
         <button className="primary full" disabled={busy}>حفظ</button>
       </form>
       {error && <div className="alert error">{error}</div>}
@@ -637,7 +619,13 @@ function App() {
       {visibleNav.map(([id, label, Icon]) => <button key={id}
         className={'nav-item ' + (page === id ? 'active' : '')}
         onClick={() => {
-          setPage(id); setMobileOpen(false); setError(''); setNotice(''); setQuery('');
+          setPage(id);
+          setMobileOpen(false);
+          setError('');
+          setNotice('');
+          setQuery('');
+          setForm(null);
+          setEditing(null);
         }}>
         <Icon size={19} />{label}
       </button>)}
@@ -676,7 +664,7 @@ function App() {
             <Stat icon={Users} title="الطلاب" value={students.length} hint="إجمالي الطلاب" />
             <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="إجمالي المدرسين" />
             <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="إجمالي المجموعات" />
-            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="زيارات مفتوحة حسب السجل المحمّل" />
+            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من الزيارات المحمّلة" />
           </div>
           <h2>آخر الزيارات</h2>
           <DataTable headers={['الطالب', 'الكود', 'الدخول', 'الخروج', 'الحالة']}
@@ -693,27 +681,22 @@ function App() {
           <Head title="الطلاب" sub="إدارة بيانات الطلاب وأولياء الأمور" refresh={() => loadStudents()} />
           {admin && <div className="toolbar-actions">
             <button className="primary" onClick={() => {
-              setStudentForm(emptyStudent); setForm({ kind: 'student' }); setEditing(null);
+              setStudentForm(emptyStudent);
+              setForm({ kind: 'student' });
+              setEditing(null);
             }}>＋ إضافة طالب</button>
             <button className="secondary" onClick={downloadTemplate}><Download size={16} /> قالب Excel</button>
           </div>}
 
           {form?.kind === 'student' && <PanelForm title="إضافة طالب" onSubmit={saveStudent}
             busy={busy} cancel={() => setForm(null)}>
-            <Field label="كود الطالب" value={studentForm.student_code}
-              change={v => setStudentForm({ ...studentForm, student_code: v })} />
-            <Field label="اسم الطالب" value={studentForm.full_name}
-              change={v => setStudentForm({ ...studentForm, full_name: v })} />
-            <Field label="المرحلة" value={studentForm.stage}
-              change={v => setStudentForm({ ...studentForm, stage: v })} />
-            <Field label="الصف" value={studentForm.grade}
-              change={v => setStudentForm({ ...studentForm, grade: v })} />
-            <Field label="هاتف الطالب" value={studentForm.phone}
-              change={v => setStudentForm({ ...studentForm, phone: v })} />
-            <Field label="اسم ولي الأمر" value={studentForm.guardian_name}
-              change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
-            <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp}
-              change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
+            <Field label="كود الطالب" value={studentForm.student_code} change={v => setStudentForm({ ...studentForm, student_code: v })} />
+            <Field label="اسم الطالب" value={studentForm.full_name} change={v => setStudentForm({ ...studentForm, full_name: v })} />
+            <Field label="المرحلة" value={studentForm.stage} change={v => setStudentForm({ ...studentForm, stage: v })} />
+            <Field label="الصف" value={studentForm.grade} change={v => setStudentForm({ ...studentForm, grade: v })} />
+            <Field label="هاتف الطالب" value={studentForm.phone} change={v => setStudentForm({ ...studentForm, phone: v })} />
+            <Field label="اسم ولي الأمر" value={studentForm.guardian_name} change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
+            <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp} change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
           </PanelForm>}
 
           {admin && <div className="panel">
@@ -726,24 +709,31 @@ function App() {
                 {importErrors.slice(0, 20).map((x, i) => <div key={i}>{x}</div>)}
                 {importErrors.length > 20 && <p>وأخطاء أخرى...</p>}
               </div>}
-              <button className="primary" disabled={busy || importErrors.length > 0}
-                onClick={importStudents}>استيراد الطلاب</button>
-              <button className="secondary" onClick={() => {
-                setImportPreview([]); setImportErrors([]);
-              }}>إلغاء المعاينة</button>
+              <button className="primary" disabled={busy || importErrors.length > 0} onClick={importStudents}>استيراد الطلاب</button>
+              <button className="secondary" onClick={() => { setImportPreview([]); setImportErrors([]); }}>إلغاء المعاينة</button>
             </>}
           </div>}
 
           {editing && page === 'students' && <PanelForm title="تعديل الطالب"
             onSubmit={async e => {
               e.preventDefault();
+              setBusy(true);
               const { error: e2 } = await supabase.from('students').update({
-                student_code: form.student_code, full_name: form.full_name,
-                stage: form.stage || null, grade: form.grade || null, phone: form.phone || null
+                student_code: form.student_code,
+                full_name: form.full_name,
+                stage: form.stage || null,
+                grade: form.grade || null,
+                phone: form.phone || null
               }).eq('id', editing.id);
+              setBusy(false);
               if (e2) setError(e2.message);
-              else { setNotice('تم تعديل الطالب.'); setEditing(null); setForm(null); loadStudents(); }
-            }} cancel={() => { setEditing(null); setForm(null); }}>
+              else {
+                setNotice('تم تعديل الطالب.');
+                setEditing(null);
+                setForm(null);
+                loadStudents();
+              }
+            }} busy={busy} cancel={() => { setEditing(null); setForm(null); }}>
             <Field label="الكود" value={form.student_code} change={v => setForm({ ...form, student_code: v })} />
             <Field label="الاسم" value={form.full_name} change={v => setForm({ ...form, full_name: v })} />
             <Field label="المرحلة" value={form.stage} change={v => setForm({ ...form, stage: v })} />
@@ -754,23 +744,20 @@ function App() {
           <SearchBox query={query} setQuery={setQuery} />
           <DataTable headers={['الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', ...(admin ? ['الإجراءات'] : [])]}
             rows={filteredStudents().map(s => <>
-              <td>{s.student_code}</td><td>{s.full_name}</td>
-              <td>{s.stage || '—'}</td><td>{s.grade || '—'}</td>
-              <td>{s.phone || '—'}</td><td>{s.active ? 'نشط' : 'متوقف'}</td>
-              <td><button className="text-btn" disabled={!s.active || !admin}
-                onClick={() => issueQR(s)}>إصدار QR</button></td>
+              <td>{s.student_code}</td><td>{s.full_name}</td><td>{s.stage || '—'}</td>
+              <td>{s.grade || '—'}</td><td>{s.phone || '—'}</td>
+              <td>{s.active ? 'نشط' : 'متوقف'}</td>
+              <td><button className="text-btn" disabled={!s.active || !admin} onClick={() => issueQR(s)}>إصدار QR</button></td>
               {admin && <td>
-                <button className="text-btn" onClick={() => beginEdit(s,
-                  ['student_code', 'full_name', 'stage', 'grade', 'phone'])}>تعديل</button>
-                <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>
-                  {s.active ? 'إيقاف' : 'تفعيل'}</button>
+                <button className="text-btn" onClick={() => beginEdit(s, ['student_code', 'full_name', 'stage', 'grade', 'phone'])}>تعديل</button>
+                <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>{s.active ? 'إيقاف' : 'تفعيل'}</button>
                 <button className="text-btn" onClick={() => deleteStudent(s)}>حذف</button>
               </td>}
             </>)} />
         </>}
 
         {page === 'teachers' && admin && <>
-          <Head title="المدرسون" sub="إضافة وتعديل وإيقاف المدرسين" refresh={loadTeachers} />
+          <Head title="المدرسون" sub="إضافة وتعديل وإيقاف وحذف المدرسين" refresh={loadTeachers} />
           <button className="primary" onClick={() => beginAdd(emptyTeacher)}>＋ إضافة مدرس</button>
           {form && <PanelForm title={editing ? 'تعديل مدرس' : 'مدرس جديد'}
             onSubmit={e => saveEntity(e, 'teachers', ['full_name', 'subject', 'phone'], 'المدرس', loadTeachers)}
@@ -782,10 +769,11 @@ function App() {
           <DataTable headers={['الاسم', 'المادة', 'الهاتف', 'الحالة', 'الإجراءات']}
             rows={teachers.map(t => <>
               <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}</td>
-              <td>{t.active ? 'نشط' : 'متوقف'}</td><td>
-                <button className="text-btn" onClick={() => beginEdit(t, ['full_name', 'subject', 'phone'])}>تعديل</button>
-                <button className="text-btn" onClick={() => toggleRow('teachers', t, loadTeachers)}>
-                  {t.active ? 'إيقاف' : 'تفعيل'}</button>
+              <td>{t.active ? 'نشط' : 'متوقف'}</td>
+              <td>
+                <Action label="تعديل" onClick={() => beginEdit(t, ['full_name', 'subject', 'phone'])} />
+                <Action label={t.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleRow('teachers', t, loadTeachers)} />
+                <Action label="حذف" danger onClick={() => deleteRow('teachers', t, 'المدرس', loadTeachers)} />
               </td>
             </>)} />
         </>}
@@ -794,58 +782,66 @@ function App() {
           <Head title="المجموعات" sub="إدارة المجموعات وربط المدرسين" refresh={loadGroups} />
           <button className="primary" onClick={() => beginAdd(emptyGroup)}>＋ إضافة مجموعة</button>
           {form && <PanelForm title={editing ? 'تعديل مجموعة' : 'مجموعة جديدة'}
-            onSubmit={e => saveEntity(e, 'teaching_groups',
-              ['group_name', 'grade', 'room', 'teacher_id'], 'المجموعة', loadGroups)}
+            onSubmit={e => saveEntity(e, 'teaching_groups', ['group_name', 'grade', 'room', 'teacher_id'], 'المجموعة', loadGroups)}
             busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
             <Field label="اسم المجموعة" value={form.group_name} change={v => setForm({ ...form, group_name: v })} />
             <Field label="الصف" value={form.grade} change={v => setForm({ ...form, grade: v })} />
             <Field label="القاعة" value={form.room} change={v => setForm({ ...form, room: v })} />
-            <label>المدرس<select value={form.teacher_id || ''}
-              onChange={e => setForm({ ...form, teacher_id: e.target.value })}>
-              <option value="">بدون مدرس</option>
-              {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-            </select></label>
+            <label>المدرس
+              <select value={form.teacher_id || ''} onChange={e => setForm({ ...form, teacher_id: e.target.value })}>
+                <option value="">بدون مدرس</option>
+                {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+              </select>
+            </label>
           </PanelForm>}
           <DataTable headers={['المجموعة', 'المدرس', 'الصف', 'القاعة', 'الحالة', 'الإجراءات']}
             rows={groups.map(g => <>
               <td>{g.group_name}</td><td>{g.teachers?.full_name || '—'}</td>
               <td>{g.grade || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
-              <td><button className="text-btn" onClick={() => beginEdit(g, ['group_name', 'grade', 'room', 'teacher_id'])}>تعديل</button>
-                <button className="text-btn" onClick={() => toggleRow('teaching_groups', g, loadGroups)}>
-                  {g.active ? 'إيقاف' : 'تفعيل'}</button></td>
+              <td>
+                <Action label="تعديل" onClick={() => beginEdit(g, ['group_name', 'grade', 'room', 'teacher_id'])} />
+                <Action label={g.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleRow('teaching_groups', g, loadGroups)} />
+                <Action label="حذف" danger onClick={() => deleteRow('teaching_groups', g, 'المجموعة', loadGroups)} />
+              </td>
             </>)} />
         </>}
 
         {page === 'schedules' && admin && <>
           <Head title="الجداول والحصص" sub="مواعيد المجموعات الأسبوعية" refresh={loadSchedules} />
           <button className="primary" onClick={() => beginAdd(emptySchedule)}>＋ إضافة موعد</button>
-          {form && <PanelForm title="موعد جديد"
-            onSubmit={e => saveEntity(e, 'schedules',
-              ['group_id', 'day_of_week', 'starts_at', 'ends_at'], 'الموعد', loadSchedules)}
-            busy={busy} cancel={() => setForm(null)}>
-            <label>المجموعة<select required value={form.group_id}
-              onChange={e => setForm({ ...form, group_id: e.target.value })}>
-              <option value="">اختر مجموعة</option>
-              {groups.filter(g => g.active).map(g => <option key={g.id} value={g.id}>{g.group_name}</option>)}
-            </select></label>
-            <label>اليوم<select value={form.day_of_week}
-              onChange={e => setForm({ ...form, day_of_week: e.target.value })}>
-              {days.map((d, i) => <option key={i} value={i}>{d}</option>)}
-            </select></label>
+          {form && <PanelForm title={editing ? 'تعديل موعد' : 'موعد جديد'}
+            onSubmit={e => saveEntity(e, 'schedules', ['group_id', 'day_of_week', 'starts_at', 'ends_at'], 'الموعد', loadSchedules)}
+            busy={busy} cancel={() => { setForm(null); setEditing(null); }}>
+            <label>المجموعة
+              <select required value={form.group_id || ''} onChange={e => setForm({ ...form, group_id: e.target.value })}>
+                <option value="">اختر مجموعة</option>
+                {groups.filter(g => g.active).map(g => <option key={g.id} value={g.id}>{g.group_name}</option>)}
+              </select>
+            </label>
+            <label>اليوم
+              <select value={form.day_of_week} onChange={e => setForm({ ...form, day_of_week: e.target.value })}>
+                {days.map((d, i) => <option key={i} value={i}>{d}</option>)}
+              </select>
+            </label>
             <Field label="من" type="time" value={form.starts_at} change={v => setForm({ ...form, starts_at: v })} />
             <Field label="إلى" type="time" value={form.ends_at} change={v => setForm({ ...form, ends_at: v })} />
           </PanelForm>}
-          <DataTable headers={['المجموعة', 'اليوم', 'من', 'إلى']}
+          <DataTable headers={['المجموعة', 'اليوم', 'من', 'إلى', 'الحالة', 'الإجراءات']}
             rows={schedules.map(s => <>
               <td>{s.teaching_groups?.group_name || '—'}</td>
               <td>{days[s.day_of_week] || '—'}</td>
               <td>{String(s.starts_at || '').slice(0, 5)}</td>
               <td>{String(s.ends_at || '').slice(0, 5)}</td>
+              <td>{s.active ? 'نشط' : 'متوقف'}</td>
+              <td>
+                <Action label="تعديل" onClick={() => beginEdit(s, ['group_id', 'day_of_week', 'starts_at', 'ends_at'])} />
+                <Action label={s.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleRow('schedules', s, loadSchedules)} />
+                <Action label="حذف" danger onClick={() => deleteRow('schedules', s, 'الموعد', loadSchedules)} />
+              </td>
             </>)} />
         </>}
 
-        {page === 'scan' && <Scanner onScan={processQR} result={scanResult}
-          setResult={setScanResult} />}
+        {page === 'scan' && <Scanner onScan={processQR} result={scanResult} setResult={setScanResult} />}
 
         {page === 'student-qr' && admin && <>
           <Head title="بطاقة الطالب" sub="رمز QR الخاص بالطالب" />
@@ -854,9 +850,7 @@ function App() {
             <p>{selected?.student_code} · {selected?.grade || '—'}</p>
             <QRCodeCanvas value={qrData} />
             <p className="muted">احتفظ بالرمز وشاركه مع الطالب أو ولي الأمر بطريقة آمنة.</p>
-            <button className="secondary" onClick={() => navigator.clipboard?.writeText(qrData)}>
-              <Copy size={16} /> نسخ الرمز
-            </button>
+            <button className="secondary" onClick={() => navigator.clipboard?.writeText(qrData)}><Copy size={16} /> نسخ الرمز</button>
             <button className="secondary" onClick={downloadQR}><Download size={16} /> تنزيل صورة QR</button>
             <button className="secondary" onClick={shareQR}>مشاركة QR / واتساب</button>
             <button className="secondary" onClick={() => setPage('students')}>العودة للطلاب</button>
@@ -866,7 +860,7 @@ function App() {
         {page === 'visits' && admin && <>
           <Head title="سجل الزيارات" sub="متابعة دخول وخروج الطلاب" refresh={loadVisits} />
           <div className="stats">
-            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من آخر 500 زيارة محمّلة" />
+            <Stat icon={UserCheck} title="داخل السنتر" value={visits.filter(v => !v.exit_at).length} hint="من آخر 500 زيارة" />
             <Stat icon={History} title="سجلات الزيارات" value={visits.length} hint="آخر 500 زيارة" />
           </div>
           <SearchBox query={query} setQuery={setQuery} />
@@ -880,7 +874,7 @@ function App() {
               <td>{dateText(v.entry_at)}</td><td>{dateText(v.exit_at)}</td>
               <td>{v.exit_at ? 'غادر' : 'داخل السنتر'}</td>
             </>)} />
-          <p className="muted">هذه الشاشة تعرض آخر 500 زيارة. أسماء الموظفين غير معروضة في هذه النسخة.</p>
+          <p className="muted">أسماء الموظفين غير معروضة في هذه النسخة.</p>
         </>}
 
         {page === 'staff' && admin && <>
@@ -888,18 +882,13 @@ function App() {
           <div className="panel">
             <h2>إنشاء حساب موظفة استقبال</h2>
             <form onSubmit={createReception} style={{ display: 'grid', gap: 12 }}>
-              <Field label="اسم الموظفة" value={staffForm.full_name}
-                change={v => setStaffForm({ ...staffForm, full_name: v })} />
-              <Field label="البريد الإلكتروني" type="email" value={staffForm.email}
-                change={v => setStaffForm({ ...staffForm, email: v })} />
+              <Field label="اسم الموظفة" value={staffForm.full_name} change={v => setStaffForm({ ...staffForm, full_name: v })} />
+              <Field label="البريد الإلكتروني" type="email" value={staffForm.email} change={v => setStaffForm({ ...staffForm, email: v })} />
               <label>كلمة المرور
                 <div className="password-field">
-                  <input type={showPassword ? 'text' : 'password'}
-                    value={staffForm.password}
-                    onChange={e => setStaffForm({ ...staffForm, password: e.target.value })}
-                    required minLength={8} />
-                  <button type="button" className="icon-btn"
-                    onClick={() => setShowPassword(!showPassword)}>
+                  <input type={showPassword ? 'text' : 'password'} value={staffForm.password}
+                    onChange={e => setStaffForm({ ...staffForm, password: e.target.value })} required minLength={8} />
+                  <button type="button" className="icon-btn" onClick={() => setShowPassword(!showPassword)}>
                     {showPassword ? <EyeOff /> : <Eye />}
                   </button>
                 </div>
@@ -910,10 +899,8 @@ function App() {
           <h2>حسابات الاستقبال</h2>
           <DataTable headers={['الاسم', 'الدور', 'الحالة', 'الإجراء']}
             rows={staff.map(m => <>
-              <td>{m.full_name}</td><td>استقبال</td>
-              <td>{m.active ? 'مفعّل' : 'متوقف'}</td>
-              <td><button className="text-btn" onClick={() => setReceptionActive(m, !m.active)}>
-                {m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'}</button></td>
+              <td>{m.full_name}</td><td>استقبال</td><td>{m.active ? 'مفعّل' : 'متوقف'}</td>
+              <td><Action label={m.active ? 'إيقاف الحساب' : 'تفعيل الحساب'} onClick={() => setReceptionActive(m, !m.active)} /></td>
             </>)} />
         </>}
 
@@ -922,23 +909,21 @@ function App() {
           <div className="panel">
             <h2>تسجيل دفعة نقدية</h2>
             <form onSubmit={addPayment} style={{ display: 'grid', gap: 12 }}>
-              <label>الطالب<select required value={paymentForm.student_id}
-                onChange={e => setPaymentForm({ ...paymentForm, student_id: e.target.value })}>
-                <option value="">اختر الطالب</option>
-                {students.map(s => <option key={s.id} value={s.id}>{s.full_name} - {s.student_code}</option>)}
-              </select></label>
-              <Field label="المبلغ بالجنيه" type="number" value={paymentForm.amount}
-                change={v => setPaymentForm({ ...paymentForm, amount: v })} />
-              <Field label="ملاحظات" value={paymentForm.notes}
-                change={v => setPaymentForm({ ...paymentForm, notes: v })} />
+              <label>الطالب
+                <select required value={paymentForm.student_id} onChange={e => setPaymentForm({ ...paymentForm, student_id: e.target.value })}>
+                  <option value="">اختر الطالب</option>
+                  {students.map(s => <option key={s.id} value={s.id}>{s.full_name} - {s.student_code}</option>)}
+                </select>
+              </label>
+              <Field label="المبلغ بالجنيه" type="number" value={paymentForm.amount} change={v => setPaymentForm({ ...paymentForm, amount: v })} />
+              <Field label="ملاحظات" value={paymentForm.notes} change={v => setPaymentForm({ ...paymentForm, notes: v })} />
               <button className="primary" disabled={busy}>تسجيل الدفعة</button>
             </form>
           </div>
           <h2>المدفوعات المسجلة</h2>
           <DataTable headers={['الطالب', 'المبلغ', 'التاريخ', 'ملاحظات']}
             rows={payments.map(p => <>
-              <td>{p.students?.full_name || '—'}</td>
-              <td>{Number(p.amount).toFixed(2)} ج</td>
+              <td>{p.students?.full_name || '—'}</td><td>{Number(p.amount).toFixed(2)} ج</td>
               <td>{dateText(p.paid_at)}</td><td>{p.notes || '—'}</td>
             </>)} />
           <h2>المستحقات</h2>
@@ -974,7 +959,8 @@ function Field({ label, value, change, type = 'text' }) {
 
 function SearchBox({ query, setQuery }) {
   return <div className="toolbar"><div className="search">
-    <Search size={18} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="بحث..." />
+    <Search size={18} />
+    <input value={query} onChange={e => setQuery(e.target.value)} placeholder="بحث..." />
   </div></div>;
 }
 
@@ -1004,6 +990,12 @@ function Stat({ icon: Icon, title, value, hint }) {
     <div className="stat-icon"><Icon /></div>
     <div><small>{title}</small><strong>{value}</strong><p>{hint}</p></div>
   </div>;
+}
+
+function Action({ label, onClick, danger = false }) {
+  return <button className="text-btn" style={danger ? { color: '#c0392b' } : undefined} onClick={onClick}>
+    {label}
+  </button>;
 }
 
 function QRCodeCanvas({ value }) {
