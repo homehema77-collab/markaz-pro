@@ -554,14 +554,45 @@ function App() {
   async function issueQR(student) {
     if (!admin) return;
     setBusy(true);
-    const { data, error: e } = await supabase.rpc('issue_student_qr', {
-      p_student_id: student.id
-    });
+    const [{ data, error: qrError }, { data: links, error: guardianError }] = await Promise.all([
+      supabase.rpc('issue_student_qr', { p_student_id: student.id }),
+      supabase.from('student_guardians')
+        .select('is_primary,guardians(full_name,whatsapp_number)')
+        .eq('student_id', student.id)
+    ]);
     setBusy(false);
-    if (e) return setError(e.message);
+    if (qrError) return setError(qrError.message);
+    if (guardianError) return setError('تم إنشاء QR لكن تعذر تحميل رقم ولي الأمر: ' + guardianError.message);
+    const primary = (links || []).find(x => x.is_primary) || (links || [])[0];
     setQrData(data);
-    setSelected(student);
+    setSelected({
+      ...student,
+      guardian_name: primary?.guardians?.full_name || '',
+      guardian_whatsapp: primary?.guardians?.whatsapp_number || ''
+    });
     setPage('student-qr');
+  }
+
+  function whatsappNumber(value) {
+    let n = String(value || '').replace(/[^0-9]/g, '');
+    if (n.startsWith('00')) n = n.slice(2);
+    if (n.startsWith('0')) n = '2' + n;
+    if (n.length === 10 && n.startsWith('1')) n = '20' + n;
+    return n;
+  }
+
+  async function sendQRTo(number, recipient) {
+    if (!qrData || !number) return setError('رقم الهاتف غير مسجل.');
+    const target = whatsappNumber(number);
+    if (!target) return setError('رقم الهاتف غير صالح.');
+    const message = `بطاقة QR الخاصة بالطالب ${selected?.full_name || ''}. أرفق صورة QR التي تم تنزيلها.`;
+    try {
+      await downloadQR();
+      window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+      setNotice(`تم فتح محادثة واتساب مع ${recipient}. أرفق صورة QR التي تم تنزيلها ثم اضغط إرسال.`);
+    } catch (e) {
+      setError('تعذر فتح واتساب: ' + e.message);
+    }
   }
 
   async function downloadQR() {
@@ -1166,6 +1197,9 @@ function App() {
             <button className="secondary" onClick={() => navigator.clipboard?.writeText(qrData)}><Copy size={16} /> نسخ الرمز</button>
             <button className="secondary" onClick={downloadQR}><Download size={16} /> تنزيل صورة QR</button>
             <button className="secondary" onClick={shareQR}>مشاركة QR / واتساب</button>
+            <button className="secondary" disabled={!selected?.phone} onClick={() => sendQRTo(selected?.phone, 'الطالب')}>إرسال QR إلى رقم الطالب {selected?.phone ? `(${selected.phone})` : '(لا يوجد رقم مسجل)'}</button>
+            <button className="secondary" disabled={!selected?.guardian_whatsapp} onClick={() => sendQRTo(selected?.guardian_whatsapp, 'ولي الأمر')}>إرسال QR إلى ولي الأمر {selected?.guardian_whatsapp ? `(${selected.guardian_whatsapp})` : '(لا يوجد رقم مسجل)'}</button>
+            <p className="muted">سيتم تنزيل صورة QR وفتح محادثة واتساب بالرقم المحدد. أرفق الصورة يدويًا ثم اضغط إرسال؛ الإرسال لا يتم تلقائيًا.</p>
             <button className="secondary" onClick={() => setPage('students')}>العودة للطلاب</button>
           </div>
         </>}
