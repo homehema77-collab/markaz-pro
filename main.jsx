@@ -19,7 +19,7 @@ const supabase = url && anon ? createClient(url, anon) : null;
 const days = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const emptyStudent = {
-  student_code: '', full_name: '', stage: '', grade: '', phone: '',
+  student_code: '', full_name: '', stage: '', grade: '', phone: '', monthly_fee: '',
   guardian_name: '', guardian_whatsapp: ''
 };
 const emptyTeacher = { full_name: '', subject: '', phone: '', active: true };
@@ -52,6 +52,8 @@ function App() {
   const [payments, setPayments] = useState([]);
   const [paymentAllocations, setPaymentAllocations] = useState([]);
   const [allocationForm, setAllocationForm] = useState({ payment_id: '', charge_id: '', amount: '' });
+  const [billingMonth, setBillingMonth] = useState(new Date().toISOString().slice(0,7));
+  const [billingCount, setBillingCount] = useState('1');
   const [visits, setVisits] = useState([]);
   const [visitsFrom, setVisitsFrom] = useState('');
   const [visitsTo, setVisitsTo] = useState('');
@@ -181,7 +183,7 @@ function App() {
   async function loadStudents(show = true) {
     if (show) setBusy(true);
     const { data, error: e } = await supabase.from('students')
-      .select('id,student_code,full_name,stage,grade,phone,active,created_at')
+      .select('id,student_code,full_name,stage,grade,phone,monthly_fee,active,created_at')
       .order('full_name');
     if (e) setError('تعذر تحميل الطلاب: ' + e.message);
     else setStudents(data || []);
@@ -327,7 +329,7 @@ function App() {
     setBusy(true);
     const [c, p, allocations] = await Promise.all([
       supabase.from('student_charges')
-        .select('id,student_id,amount,due_date,status,charge_type,students(full_name)')
+        .select('id,student_id,amount,due_date,status,charge_type,billing_month,students(full_name)')
         .order('due_date', { ascending: false }),
       supabase.from('student_payments')
         .select('id,student_id,amount,paid_at,notes,students(full_name)')
@@ -1167,6 +1169,7 @@ function App() {
             <Field label="المرحلة" value={studentForm.stage} change={v => setStudentForm({ ...studentForm, stage: v })} required={false} />
             <Field label="الصف" value={studentForm.grade} change={v => setStudentForm({ ...studentForm, grade: v })} required={false} />
             <Field label="هاتف الطالب" value={studentForm.phone} change={v => setStudentForm({ ...studentForm, phone: v })} required={false} />
+            <Field label="الاشتراك الشهري بالجنيه" type="number" value={studentForm.monthly_fee} change={v => setStudentForm({ ...studentForm, monthly_fee: v })} required={false} />
             <Field label="اسم ولي الأمر" value={studentForm.guardian_name} change={v => setStudentForm({ ...studentForm, guardian_name: v })} />
             <Field label="واتساب ولي الأمر" value={studentForm.guardian_whatsapp} change={v => setStudentForm({ ...studentForm, guardian_whatsapp: v })} />
           </PanelForm>}
@@ -1195,7 +1198,8 @@ function App() {
                 full_name: form.full_name,
                 stage: form.stage || null,
                 grade: form.grade || null,
-                phone: form.phone || null
+                phone: form.phone || null,
+                monthly_fee: form.monthly_fee === '' ? null : Number(form.monthly_fee)
               }).eq('id', editing.id);
               setBusy(false);
               if (e2) setError(e2.message);
@@ -1241,7 +1245,7 @@ function App() {
                 <option value="guardian">ولي الأمر</option><option value="student">الطالب</option>
               </select></td>}
               {admin && <td>
-                <button className="text-btn" onClick={() => beginEdit(s, ['student_code', 'full_name', 'stage', 'grade', 'phone'])}>تعديل</button>
+                <button className="text-btn" onClick={() => beginEdit(s, ['student_code', 'full_name', 'stage', 'grade', 'phone', 'monthly_fee'])}>تعديل</button>
                 <button className="text-btn" onClick={() => toggleRow('students', s, loadStudents)}>{s.active ? 'إيقاف' : 'تفعيل'}</button>
                 <button className="text-btn" onClick={() => deleteStudent(s)}>حذف</button>
               </td>}
