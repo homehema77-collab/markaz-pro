@@ -390,10 +390,16 @@ function App() {
       const staffIds = [...new Set((data || []).flatMap(v => [v.entry_staff, v.exit_staff]).filter(Boolean))];
       let staffNames = {};
       if (staffIds.length) {
-        const { data: staffRows, error: staffError } = await supabase
-          .from('staff_profiles').select('user_id,full_name').in('user_id', staffIds);
-        if (staffError) setError('تعذر تحميل أسماء الموظفين: ' + staffError.message);
-        else staffNames = Object.fromEntries((staffRows || []).map(member => [member.user_id, member.full_name]));
+        for (let i = 0; i < staffIds.length; i += 100) {
+          const batch = staffIds.slice(i, i + 100);
+          const { data: staffRows, error: staffError } = await supabase
+            .from('staff_profiles').select('user_id,full_name').in('user_id', batch);
+          if (staffError) {
+            setError('تعذر تحميل أسماء الموظفين: ' + staffError.message);
+            break;
+          }
+          (staffRows || []).forEach(member => { staffNames[member.user_id] = member.full_name; });
+        }
       }
       setVisits((data || []).map(v => ({
         ...v,
