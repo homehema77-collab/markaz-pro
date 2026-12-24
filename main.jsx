@@ -1239,47 +1239,14 @@ function App() {
               <p>إدارة الطلاب والمدرسين والمجموعات والحضور.</p></div>
             <div className="welcome-icon"><LayoutDashboard size={42} /></div>
           </div>
-          <div className="panel" style={{marginTop:16}}>
-            <h2>جدول اليوم — المجموعات والمدرسون</h2>
-            {directoryControls}
-            <h3>{directoryView === 'all' ? 'كل المجموعات' : directoryView === 'today' ? 'مجموعات اليوم' : 'مجموعات يوم ' + days[Number(directoryDay)]}</h3>
-            <DataTable headers={['المجموعة','المدرس','اليوم','من','إلى','القاعة','الحالة']}
-              rows={listedGroups.map(g => {
-                const groupRows = directoryView === 'all'
-                  ? schedules.filter(sc => sc.group_id === g.id && sc.active)
-                  : visibleSchedules.filter(sc => sc.group_id === g.id);
-                return <>
-                  <td>{g.group_name}</td><td>{g.teachers?.full_name || '—'}</td>
-                  <td>{groupRows.length ? groupRows.map(sc => days[Number(sc.day_of_week)]).join('، ') : '—'}</td>
-                  <td>{groupRows.length ? groupRows.map(sc => sc.starts_at?.slice(0,5) || '—').join('، ') : '—'}</td>
-                  <td>{groupRows.length ? groupRows.map(sc => sc.ends_at?.slice(0,5) || '—').join('، ') : '—'}</td>
-                  <td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
-                </>;
-              })} />
-            {listedGroups.length === 0 && <p className="muted">لا توجد مجموعات مجدولة في هذا اليوم.</p>}
-            <h3 style={{marginTop:20}}>{directoryView === 'all' ? 'كل المدرسين' : directoryView === 'today' ? 'مدرسو اليوم' : 'مدرسو يوم ' + days[Number(directoryDay)]}</h3>
-            <DataTable headers={['المدرس','المادة','مجموعات اليوم','المواعيد','الحالة']}
-              rows={listedTeachers.map(t => {
-                const teacherRows = directoryView === 'all'
-                  ? schedules.filter(sc => sc.active && sc.teaching_groups?.teacher_id === t.id)
-                  : visibleSchedules.filter(sc => sc.teaching_groups?.teacher_id === t.id);
-                return <>
-                  <td>{t.full_name}</td><td>{t.subject || '—'}</td>
-                  <td>{teacherRows.length ? teacherRows.map(sc => sc.teaching_groups?.group_name || '—').join('، ') : '—'}</td>
-                  <td>{teacherRows.length ? teacherRows.map(sc => `${days[Number(sc.day_of_week)]} ${sc.starts_at?.slice(0,5) || ''}-${sc.ends_at?.slice(0,5) || ''}`).join(' | ') : '—'}</td>
-                  <td>{t.active ? 'نشط' : 'متوقف'}</td>
-                </>;
-              })} />
-            {listedTeachers.length === 0 && <p className="muted">لا يوجد مدرسون لديهم حصص في هذا اليوم.</p>}
-          </div>
           <div className="stats">
             <div onClick={() => setDashboardDetail(v => v === 'students' ? '' : 'students')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
               <Stat icon={Users} title="الطلاب" value={students.length} hint="اضغط لعرض قائمة الطلاب" />
             </div>
-            <div onClick={() => setDashboardDetail(v => v === 'teachers' ? '' : 'teachers')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+            <div onClick={() => { setDirectoryView('today'); setDashboardDetail(v => v === 'teachers' ? '' : 'teachers'); }} role="button" tabIndex={0} style={{cursor:'pointer'}}>
               <Stat icon={GraduationCap} title="المدرسون" value={teachers.length} hint="اضغط لعرض قائمة المدرسين" />
             </div>
-            <div onClick={() => setDashboardDetail(v => v === 'groups' ? '' : 'groups')} role="button" tabIndex={0} style={{cursor:'pointer'}}>
+            <div onClick={() => { setDirectoryView('today'); setDashboardDetail(v => v === 'groups' ? '' : 'groups'); }} role="button" tabIndex={0} style={{cursor:'pointer'}}>
               <Stat icon={BookOpen} title="المجموعات" value={groups.length} hint="اضغط لعرض المجموعات" />
             </div>
             <div onClick={() => { setShowPresentStudents(v => !v); setDashboardDetail(''); }} role="button" tabIndex={0} style={{cursor:'pointer'}}>
@@ -1294,18 +1261,39 @@ function App() {
               </>)} />
           </>}
           {dashboardDetail === 'teachers' && <>
-            <h2>قائمة المدرسين</h2>
-            <DataTable headers={['اسم المدرس','المادة','الهاتف','الحالة']}
-              rows={teachers.map(t => <>
-                <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}</td><td>{t.active ? 'نشط' : 'متوقف'}</td>
-              </>)} />
+            <h2>{directoryView === 'all' ? 'كل المدرسين' : directoryView === 'today' ? 'مدرسو اليوم' : 'مدرسو يوم ' + days[Number(directoryDay)]}</h2>
+            {directoryControls}
+            <DataTable headers={['اسم المدرس','المادة','المجموعات','المواعيد','الحالة']}
+              rows={listedTeachers.map(t => {
+                const teacherRows = directoryView === 'all'
+                  ? schedules.filter(sc => sc.active && sc.teaching_groups?.teacher_id === t.id)
+                  : visibleSchedules.filter(sc => sc.teaching_groups?.teacher_id === t.id);
+                return <>
+                  <td>{t.full_name}</td><td>{t.subject || '—'}</td>
+                  <td>{teacherRows.length ? teacherRows.map(sc => sc.teaching_groups?.group_name || '—').join('، ') : '—'}</td>
+                  <td>{teacherRows.length ? teacherRows.map(sc => `${days[Number(sc.day_of_week)]} ${sc.starts_at?.slice(0,5) || ''}-${sc.ends_at?.slice(0,5) || ''}`).join(' | ') : '—'}</td>
+                  <td>{t.active ? 'نشط' : 'متوقف'}</td>
+                </>;
+              })} />
+            {listedTeachers.length === 0 && <p className="muted">لا يوجد مدرسون لديهم حصص في هذا الاختيار.</p>}
           </>}
           {dashboardDetail === 'groups' && <>
-            <h2>قائمة المجموعات</h2>
-            <DataTable headers={['اسم المجموعة','الصف','المدرس','القاعة','الحالة']}
-              rows={groups.map(g => <>
-                <td>{g.group_name}</td><td>{g.grade || '—'}</td><td>{g.teachers?.full_name || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
-              </>)} />
+            <h2>{directoryView === 'all' ? 'كل المجموعات' : directoryView === 'today' ? 'مجموعات اليوم' : 'مجموعات يوم ' + days[Number(directoryDay)]}</h2>
+            {directoryControls}
+            <DataTable headers={['اسم المجموعة','الصف','المدرس','اليوم','من','إلى','القاعة','الحالة']}
+              rows={listedGroups.map(g => {
+                const groupRows = directoryView === 'all'
+                  ? schedules.filter(sc => sc.group_id === g.id && sc.active)
+                  : visibleSchedules.filter(sc => sc.group_id === g.id);
+                return <>
+                  <td>{g.group_name}</td><td>{g.grade || '—'}</td><td>{g.teachers?.full_name || '—'}</td>
+                  <td>{groupRows.length ? groupRows.map(sc => days[Number(sc.day_of_week)]).join('، ') : '—'}</td>
+                  <td>{groupRows.length ? groupRows.map(sc => sc.starts_at?.slice(0,5) || '—').join('، ') : '—'}</td>
+                  <td>{groupRows.length ? groupRows.map(sc => sc.ends_at?.slice(0,5) || '—').join('، ') : '—'}</td>
+                  <td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
+                </>;
+              })} />
+            {listedGroups.length === 0 && <p className="muted">لا توجد مجموعات مجدولة في هذا الاختيار.</p>}
           </>}
           {showPresentStudents && <>
             <h2>الطلاب الموجودون داخل السنتر الآن</h2>
