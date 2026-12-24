@@ -77,6 +77,8 @@ function App() {
   const [manualVisitResult, setManualVisitResult] = useState(null);
   const [showPresentStudents, setShowPresentStudents] = useState(false);
   const [dashboardDetail, setDashboardDetail] = useState('');
+  const [directoryView, setDirectoryView] = useState('today');
+  const [directoryDay, setDirectoryDay] = useState(String(new Date().getDay()));
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [bulkRecipients, setBulkRecipients] = useState({});
@@ -85,6 +87,25 @@ function App() {
 
   const admin = profile?.role === 'admin';
   const reception = profile?.role === 'reception';
+  const todayDay = String(new Date().getDay());
+  const selectedDirectoryDay = directoryView === 'today' ? todayDay : directoryDay;
+  const visibleSchedules = schedules.filter(sc => sc.active && String(sc.day_of_week) === selectedDirectoryDay && sc.teaching_groups?.active !== false);
+  const visibleGroupIds = new Set(visibleSchedules.map(sc => sc.group_id));
+  const visibleTeacherIds = new Set(visibleSchedules.map(sc => sc.teaching_groups?.teacher_id).filter(Boolean));
+  const listedGroups = directoryView === 'all' ? groups : groups.filter(g => visibleGroupIds.has(g.id));
+  const listedTeachers = directoryView === 'all' ? teachers : teachers.filter(t => visibleTeacherIds.has(t.id));
+  const directoryControls = <>
+    <div className="toolbar-actions" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',margin:'12px 0'}}>
+      <button type="button" className={directoryView === 'today' ? 'primary' : 'secondary'} onClick={() => setDirectoryView('today')}>اليوم</button>
+      <button type="button" className={directoryView === 'all' ? 'primary' : 'secondary'} onClick={() => setDirectoryView('all')}>الكل</button>
+      <label style={{display:'flex',gap:6,alignItems:'center'}}>عرض يوم:
+        <select value={directoryDay} onChange={e => {setDirectoryDay(e.target.value);setDirectoryView('day');}}>
+          {days.map((d,i)=><option key={i} value={String(i)}>{d}</option>)}
+        </select>
+      </label>
+    </div>
+    <p className="muted">{directoryView === 'today' ? 'عرض حصص اليوم حسب الجدول الأسبوعي.' : directoryView === 'all' ? 'عرض جميع السجلات.' : 'عرض الحصص في يوم ' + days[Number(directoryDay)] + '.'}</p>
+  </>;
 
   const nav = [
     ['home', 'لوحة التحكم', LayoutDashboard],
@@ -169,8 +190,8 @@ function App() {
       await Promise.all([loadStudents(false), loadTeachers(false), loadGroups(false), loadVisits(false)]);
     }
     if (page === 'students') await loadStudents();
-    if (page === 'teachers') await loadTeachers();
-    if (page === 'groups') await Promise.all([loadGroups(), loadTeachers(false)]);
+    if (page === 'teachers') await Promise.all([loadTeachers(), loadSchedules(false), loadGroups(false)]);
+    if (page === 'groups') await Promise.all([loadGroups(), loadTeachers(false), loadSchedules(false)]);
     if (page === 'enrollments') await Promise.all([loadEnrollments(), loadStudents(false), loadGroups(false)]);
     if (page === 'schedules') await Promise.all([loadSchedules(), loadGroups(false)]);
     if (page === 'classes') await Promise.all([loadClassSessions(), loadSchedules(false), loadEnrollments(false)]);
@@ -251,7 +272,7 @@ function App() {
   async function loadSchedules(show = true) {
     if (show) setBusy(true);
     const { data, error: e } = await supabase.from('schedules')
-      .select('id,group_id,day_of_week,starts_at,ends_at,active,teaching_groups(group_name)')
+      .select('id,group_id,day_of_week,starts_at,ends_at,active,teaching_groups(group_name,teacher_id,active,teachers(full_name))')
       .order('day_of_week').order('starts_at');
     if (e) setError('تعذر تحميل الجداول: ' + e.message);
     else setSchedules(data || []);
@@ -1408,6 +1429,7 @@ function App() {
 
         {page === 'teachers' && admin && <>
           <Head title="المدرسون" sub="إضافة وتعديل وإيقاف وحذف المدرسين" refresh={loadTeachers} />
+          {directoryControls}
           <button className="primary" onClick={() => beginAdd(emptyTeacher)}>＋ إضافة مدرس</button>
           {form && <PanelForm title={editing ? 'تعديل مدرس' : 'مدرس جديد'}
             onSubmit={e => saveEntity(e, 'teachers', ['full_name', 'subject', 'phone'], 'المدرس', loadTeachers)}
@@ -1417,19 +1439,23 @@ function App() {
             <Field label="الهاتف" value={form.phone} change={v => setForm({ ...form, phone: v })} required={false} />
           </PanelForm>}
           <DataTable headers={['الاسم', 'المادة', 'الهاتف', 'الحالة', 'الإجراءات']}
-            rows={teachers.map(t => <>
-              <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}</td>
+            rows={listedTeachers.map(t => {
+              const teacherSchedules = visibleSchedules.filter(sc => sc.teaching_groups?.teacher_id === t.id);
+              return <>
+              <td>{t.full_name}</td><td>{t.subject || '—'}</td><td>{t.phone || '—'}{directoryView !== 'all' && teacherSchedules.length > 0 ? <div className="muted">{teacherSchedules.map(sc => `${sc.teaching_groups?.group_name || 'مجموعة'}: ${sc.starts_at?.slice(0,5) || ''} - ${sc.ends_at?.slice(0,5) || ''}`).join(' | ')}</div> : null}</td>
               <td>{t.active ? 'نشط' : 'متوقف'}</td>
               <td>
                 <Action label="تعديل" onClick={() => beginEdit(t, ['full_name', 'subject', 'phone'])} />
                 <Action label={t.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleRow('teachers', t, loadTeachers)} />
                 <Action label="حذف" danger onClick={() => deleteRow('teachers', t, 'المدرس', loadTeachers)} />
               </td>
-            </>)} />
+              </> ;
+            })} />
         </>}
 
         {page === 'groups' && admin && <>
           <Head title="المجموعات" sub="إدارة المجموعات وربط المدرسين" refresh={loadGroups} />
+          {directoryControls}
           <button className="primary" onClick={() => beginAdd(emptyGroup)}>＋ إضافة مجموعة</button>
           {form && <PanelForm title={editing ? 'تعديل مجموعة' : 'مجموعة جديدة'}
             onSubmit={e => saveEntity(e, 'teaching_groups', ['group_name', 'grade', 'room', 'teacher_id'], 'المجموعة', loadGroups)}
@@ -1445,15 +1471,18 @@ function App() {
             </label>
           </PanelForm>}
           <DataTable headers={['المجموعة', 'المدرس', 'الصف', 'القاعة', 'الحالة', 'الإجراءات']}
-            rows={groups.map(g => <>
+            rows={listedGroups.map(g => {
+              const groupSchedules = visibleSchedules.filter(sc => sc.group_id === g.id);
+              return <>
               <td>{g.group_name}</td><td>{g.teachers?.full_name || '—'}</td>
-              <td>{g.grade || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}</td>
+              <td>{g.grade || '—'}</td><td>{g.room || '—'}</td><td>{g.active ? 'نشطة' : 'متوقفة'}{directoryView !== 'all' && groupSchedules.length > 0 ? <div className="muted">{groupSchedules.map(sc => `${sc.starts_at?.slice(0,5) || ''} - ${sc.ends_at?.slice(0,5) || ''}`).join(' | ')}</div> : null}</td>
               <td>
                 <Action label="تعديل" onClick={() => beginEdit(g, ['group_name', 'grade', 'room', 'teacher_id'])} />
                 <Action label={g.active ? 'إيقاف' : 'تفعيل'} onClick={() => toggleRow('teaching_groups', g, loadGroups)} />
                 <Action label="حذف" danger onClick={() => deleteRow('teaching_groups', g, 'المجموعة', loadGroups)} />
               </td>
-            </>)} />
+              </>;
+            })} />
         </>}
 
         {page === 'schedules' && admin && <>
