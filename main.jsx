@@ -668,6 +668,50 @@ function App() {
     }
   }
 
+  async function sendAttendanceRecord(student) {
+    const whatsappTab = window.open('about:blank', '_blank');
+    setBusy(true);
+    try {
+      const [{ data: records, error: attendanceError }, { data: links, error: guardianError }] = await Promise.all([
+        supabase.from('class_attendance')
+          .select('id,status,recorded_at,class_sessions(session_date,schedules(teaching_groups(group_name)))')
+          .eq('student_id', student.id)
+          .order('recorded_at', { ascending: false })
+          .limit(5000),
+        supabase.from('student_guardians')
+          .select('is_primary,guardians(full_name,whatsapp_number)')
+          .eq('student_id', student.id)
+      ]);
+      if (attendanceError) throw attendanceError;
+      if (guardianError) throw guardianError;
+      const guardian = (links || []).find(x => x.is_primary) || (links || [])[0];
+      const phone = guardian?.guardians?.whatsapp_number;
+      if (!phone) throw new Error('لا يوجد رقم واتساب مسجل لولي الأمر.');
+      const rows = records || [];
+      const present = rows.filter(x => x.status === 'present').length;
+      const absent = rows.filter(x => x.status === 'absent').length;
+      const reportRows = rows.map(x => ({
+        'تاريخ الحصة': x.class_sessions?.session_date || '',
+        'المجموعة': x.class_sessions?.schedules?.teaching_groups?.group_name || '',
+        'الحالة': x.status === 'present' ? 'حاضر' : x.status === 'absent' ? 'غائب' : x.status,
+        'وقت التسجيل': x.recorded_at || ''
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportRows.length ? reportRows : [{'ملاحظة':'لا توجد سجلات حضور أو غياب مسجلة.'}]), 'سجل الحضور');
+      const fileName = 'سجل-حضور-' + (student.student_code || student.full_name).replace(/[^\u0600-\u06FF\w-]/g, '-') + '.xlsx';
+      XLSX.writeFile(wb, fileName);
+      const target = whatsappNumber(phone);
+      const message = `السيد/ة ولي أمر الطالب ${student.full_name}،\nإجمالي سجل الحصص المسجل: ${rows.length}\nالحضور: ${present}\nالغياب: ${absent}\nتم تجهيز ملف تفصيلي بسجل الحضور والغياب. برجاء إرفاق ملف Excel الذي تم تنزيله وإرساله.`;
+      if (whatsappTab) whatsappTab.location.href = `https://wa.me/${target}?text=${encodeURIComponent(message)}`;
+      setNotice('تم تنزيل سجل الحضور والغياب وفتح محادثة ولي الأمر. أرفق ملف Excel يدويًا ثم اضغط إرسال.');
+    } catch (e) {
+      if (whatsappTab) whatsappTab.close();
+      setError('تعذر تجهيز سجل الحضور: ' + (e?.message || 'خطأ غير معروف'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function issueQR(student) {
     if (!admin) return;
     setBusy(true);
@@ -1400,13 +1444,14 @@ function App() {
             </div>
             <p className="muted">واتساب العادي لا يرسل صورًا لمجموعة محادثات تلقائيًا؛ لكل طالب ستُفتح محادثته وتُنزل صورته، وتحتاج إرفاق الصورة والضغط على إرسال. الإرسال الآلي الكامل يتطلب WhatsApp Business API.</p>
           </div>}
-          <DataTable headers={[...(admin ? ['تحديد'] : []), 'الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', ...(admin ? ['مستلم QR', 'الإجراءات'] : [])]}
+          <DataTable headers={[...(admin ? ['تحديد'] : []), 'الكود', 'الاسم', 'المرحلة', 'الصف', 'الهاتف', 'الحالة', 'QR', 'سجل الحضور', ...(admin ? ['مستلم QR', 'الإجراءات'] : [])]}
             rows={filteredStudents().map(s => <>
               {admin && <td><input type="checkbox" checked={!!bulkRecipients[s.id + ':selected']} disabled={!s.active} onChange={e => setBulkRecipients(prev => ({...prev,[s.id + ':selected']:e.target.checked}))} /></td>}
               <td>{s.student_code}</td><td>{s.full_name}</td><td>{s.stage || '—'}</td>
               <td>{s.grade || '—'}</td><td>{s.phone || '—'}</td>
               <td>{s.active ? 'نشط' : 'متوقف'}</td>
               <td><button className="text-btn" disabled={!s.active || !admin} onClick={() => issueQR(s)}>إصدار QR</button></td>
+              <td><button className="text-btn" disabled={busy || !s.active} onClick={() => sendAttendanceRecord(s)}>إرسال السجل</button></td>
               {admin && <td><select value={bulkRecipients[s.id] || 'guardian'} onChange={e => setBulkRecipients(prev => ({...prev,[s.id]:e.target.value}))}>
                 <option value="guardian">ولي الأمر</option><option value="student">الطالب</option>
               </select></td>}
