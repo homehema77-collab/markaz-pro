@@ -57,6 +57,9 @@ function App() {
   const [visits, setVisits] = useState([]);
   const [visitsFrom, setVisitsFrom] = useState('');
   const [visitsTo, setVisitsTo] = useState('');
+  const [selectedVisitStudents, setSelectedVisitStudents] = useState([]);
+  const [visitMessageQueue, setVisitMessageQueue] = useState([]);
+  const [visitMessageCurrent, setVisitMessageCurrent] = useState('');
   const [reportAttendance, setReportAttendance] = useState([]);
   const [staff, setStaff] = useState([]);
   const [query, setQuery] = useState('');
@@ -666,6 +669,52 @@ function App() {
     } catch (e) {
       setError('تعذر تجهيز QR: ' + (e?.message || 'خطأ'));
     }
+  }
+
+  async function openVisitMessage(studentId, whatsappTab) {
+    try {
+      const student = students.find(x => x.id === studentId) || visits.find(x => x.student_id === studentId)?.students;
+      if (!student) throw new Error('بيانات الطالب غير موجودة.');
+      const { data: links, error: guardianError } = await supabase.from('student_guardians')
+        .select('is_primary,guardians(full_name,whatsapp_number)').eq('student_id', studentId);
+      if (guardianError) throw guardianError;
+      const guardian = (links || []).find(x => x.is_primary) || (links || [])[0];
+      const phone = guardian?.guardians?.whatsapp_number;
+      if (!phone) throw new Error('لا يوجد رقم واتساب لولي أمر ' + student.full_name);
+      const studentVisits = visits.filter(v => v.student_id === studentId);
+      const latest = studentVisits[0];
+      const dayLabel = visitsFrom || visitsTo ? (visitsFrom || 'بداية الفترة') + ' إلى ' + (visitsTo || 'اليوم') : new Date().toLocaleDateString('ar-EG');
+      const lines = studentVisits.map(v => {
+        const entry = v.entry_at ? new Date(v.entry_at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}) : '—';
+        const exit = v.exit_at ? new Date(v.exit_at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}) : 'لم يسجل الخروج';
+        return 'دخول: ' + entry + ' | خروج: ' + exit;
+      });
+      const message = 'ولي أمر الطالب ' + student.full_name + '\nسجل الدخول والخروج (' + dayLabel + '):\n' + (lines.length ? lines.join('\n') : 'لا توجد حركات مسجلة.') + '\nسنتر الرواد برو';
+      whatsappTab.location.href = 'https://wa.me/' + whatsappNumber(phone) + '?text=' + encodeURIComponent(message);
+      setVisitMessageCurrent(student.full_name);
+      return true;
+    } catch (e) {
+      if (whatsappTab) whatsappTab.close();
+      setError('تعذر تجهيز رسالة ولي الأمر: ' + (e?.message || 'خطأ'));
+      return false;
+    }
+  }
+
+  async function startVisitMessages() {
+    const ids = [...new Set(selectedVisitStudents)];
+    if (!ids.length) return setError('حدد طالبًا واحدًا على الأقل.');
+    const tab = window.open('about:blank', '_blank');
+    const [first, ...rest] = ids;
+    setVisitMessageQueue(rest);
+    await openVisitMessage(first, tab);
+  }
+
+  async function nextVisitMessage() {
+    if (!visitMessageQueue.length) return;
+    const tab = window.open('about:blank', '_blank');
+    const [first, ...rest] = visitMessageQueue;
+    setVisitMessageQueue(rest);
+    await openVisitMessage(first, tab);
   }
 
   async function sendAttendanceRecord(student) {
@@ -1678,11 +1727,20 @@ function App() {
             <Stat icon={History} title="عدد مرات الدخول" value={visits.length} hint={visitsFrom || visitsTo ? 'حسب الفترة المحددة' : 'آخر 500 زيارة'} />
           </div>
           <SearchBox query={query} setQuery={setQuery} />
-          <DataTable headers={['الطالب', 'الكود', 'وقت الدخول', 'موظف الدخول', 'وقت الخروج', 'موظف الخروج', 'الحالة']}
+          <div className="panel" style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'center'}}>
+            <button type="button" className="secondary" onClick={() => setSelectedVisitStudents([...new Set(visits.filter(v => (v.students?.full_name || '').includes(query) || (v.students?.student_code || '').includes(query)).map(v => v.student_id))])}>تحديد الكل</button>
+            <button type="button" className="secondary" onClick={() => setSelectedVisitStudents([])}>إلغاء التحديد</button>
+            <button type="button" className="primary" disabled={busy || !selectedVisitStudents.length} onClick={startVisitMessages}>تجهيز رسائل السجل للمحددين ({selectedVisitStudents.length})</button>
+            {visitMessageQueue.length > 0 && <button type="button" className="secondary" onClick={nextVisitMessage}>فتح رسالة الطالب التالي ({visitMessageQueue.length})</button>}
+            {visitMessageCurrent && <span className="muted">آخر رسالة تم تجهيزها: {visitMessageCurrent}</span>}
+          </div>
+          <p className="muted">حدد الطلاب ثم جهّز الرسائل. واتساب العادي يحتاج فتح كل محادثة والضغط على إرسال بنفسك.</p>
+          <DataTable headers={['تحديد', 'الطالب', 'الكود', 'وقت الدخول', 'موظف الدخول', 'وقت الخروج', 'موظف الخروج', 'الحالة']}
             rows={visits.filter(v =>
               (v.students?.full_name || '').includes(query) ||
               (v.students?.student_code || '').includes(query)
             ).map(v => <>
+              <td><input type="checkbox" checked={selectedVisitStudents.includes(v.student_id)} onChange={e => setSelectedVisitStudents(prev => e.target.checked ? [...new Set([...prev,v.student_id])] : prev.filter(id => id !== v.student_id))} /></td>
               <td>{v.students?.full_name || '—'}</td>
               <td>{v.students?.student_code || '—'}</td>
               <td>{dateText(v.entry_at)}</td><td>{v.entry_staff_name || '—'}</td>
