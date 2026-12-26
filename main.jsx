@@ -672,41 +672,41 @@ function App() {
     const whatsappTab = window.open('about:blank', '_blank');
     setBusy(true);
     try {
-      const [{ data: records, error: attendanceError }, { data: links, error: guardianError }] = await Promise.all([
-        supabase.from('class_attendance')
-          .select('id,status,recorded_at,class_sessions(session_date,schedules(teaching_groups(group_name)))')
+      const [{ data: records, error: visitError }, { data: links, error: guardianError }] = await Promise.all([
+        supabase.from('visits')
+          .select('id,entry_at,exit_at')
           .eq('student_id', student.id)
-          .order('recorded_at', { ascending: false })
+          .order('entry_at', { ascending: false })
           .limit(5000),
         supabase.from('student_guardians')
           .select('is_primary,guardians(full_name,whatsapp_number)')
           .eq('student_id', student.id)
       ]);
-      if (attendanceError) throw attendanceError;
+      if (visitError) throw visitError;
       if (guardianError) throw guardianError;
       const guardian = (links || []).find(x => x.is_primary) || (links || [])[0];
       const phone = guardian?.guardians?.whatsapp_number;
       if (!phone) throw new Error('لا يوجد رقم واتساب مسجل لولي الأمر.');
       const rows = records || [];
-      const present = rows.filter(x => x.status === 'present').length;
-      const absent = rows.filter(x => x.status === 'absent').length;
       const reportRows = rows.map(x => ({
-        'تاريخ الحصة': x.class_sessions?.session_date || '',
-        'المجموعة': x.class_sessions?.schedules?.teaching_groups?.group_name || '',
-        'الحالة': x.status === 'present' ? 'حاضر' : x.status === 'absent' ? 'غائب' : x.status,
-        'وقت التسجيل': x.recorded_at || ''
+        'تاريخ الدخول': x.entry_at ? new Date(x.entry_at).toLocaleString('ar-EG') : '',
+        'تاريخ الخروج': x.exit_at ? new Date(x.exit_at).toLocaleString('ar-EG') : 'لم يسجل خروج بعد',
+        'الحالة': x.exit_at ? 'انصرف' : 'داخل السنتر'
       }));
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportRows.length ? reportRows : [{'ملاحظة':'لا توجد سجلات حضور أو غياب مسجلة.'}]), 'سجل الحضور');
-      const fileName = 'سجل-حضور-' + (student.student_code || student.full_name).replace(/[^\u0600-\u06FF\w-]/g, '-') + '.xlsx';
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportRows.length ? reportRows : [{'ملاحظة':'لا توجد حركات دخول أو خروج مسجلة.'}]), 'سجل الدخول والخروج');
+      const fileName = 'سجل-دخول-وخروج-' + (student.student_code || student.full_name).replace(/[^\u0600-\u06FF\w-]/g, '-') + '.xlsx';
       XLSX.writeFile(wb, fileName);
       const target = whatsappNumber(phone);
-      const message = `السيد/ة ولي أمر الطالب ${student.full_name}،\nإجمالي سجل الحصص المسجل: ${rows.length}\nالحضور: ${present}\nالغياب: ${absent}\nتم تجهيز ملف تفصيلي بسجل الحضور والغياب. برجاء إرفاق ملف Excel الذي تم تنزيله وإرساله.`;
+      const today = new Date().toLocaleDateString('en-CA');
+      const todayRows = rows.filter(x => x.entry_at && new Date(x.entry_at).toLocaleDateString('en-CA') === today);
+      const latest = todayRows[0];
+      const message = `السيد/ة ولي أمر الطالب ${student.full_name}،\nسجل الدخول والخروج المسجل اليوم: ${latest ? 'الدخول ' + new Date(latest.entry_at).toLocaleTimeString('ar-EG', {hour:'2-digit',minute:'2-digit'}) + (latest.exit_at ? ' — الخروج ' + new Date(latest.exit_at).toLocaleTimeString('ar-EG', {hour:'2-digit',minute:'2-digit'}) : ' — لم يتم تسجيل الخروج بعد') : 'لا توجد حركة مسجلة اليوم'}.\nعدد الزيارات المسجلة في الملف: ${rows.length}.\nأرفق ملف Excel للاطلاع على السجل التفصيلي.`;
       if (whatsappTab) whatsappTab.location.href = `https://wa.me/${target}?text=${encodeURIComponent(message)}`;
-      setNotice('تم تنزيل سجل الحضور والغياب وفتح محادثة ولي الأمر. أرفق ملف Excel يدويًا ثم اضغط إرسال.');
+      setNotice('تم تنزيل سجل الدخول والخروج وفتح محادثة ولي الأمر. أرفق الملف يدويًا ثم اضغط إرسال.');
     } catch (e) {
       if (whatsappTab) whatsappTab.close();
-      setError('تعذر تجهيز سجل الحضور: ' + (e?.message || 'خطأ غير معروف'));
+      setError('تعذر تجهيز سجل الدخول والخروج: ' + (e?.message || 'خطأ غير معروف'));
     } finally {
       setBusy(false);
     }
